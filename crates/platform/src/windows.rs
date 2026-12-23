@@ -9,7 +9,6 @@ pub mod bitlocker;
 pub mod cloud;
 pub mod devnotify;
 pub mod diagnostics;
-pub mod disk_seeks;
 pub mod dll;
 pub mod dragimage;
 pub mod e_hook;
@@ -30,7 +29,6 @@ pub(crate) mod inuse;
 pub mod jumplist;
 pub mod long_path;
 pub mod media_info;
-pub(crate) mod memory;
 pub mod menu;
 pub mod menu_parts;
 pub mod net;
@@ -39,7 +37,6 @@ pub mod open_with;
 pub mod open_with_launcher;
 pub mod openinfolder;
 pub mod optical;
-pub mod own_exe;
 pub mod packaged;
 pub mod pdf;
 pub mod picker;
@@ -64,7 +61,6 @@ pub mod to_explorer;
 pub mod tray;
 pub mod video;
 pub mod viewsite;
-pub mod virtual_desktop;
 pub mod virtual_drop;
 
 use std::os::windows::ffi::OsStrExt;
@@ -94,7 +90,11 @@ const DRIVE_FIXED: u32 = 3;
 
 /// Lowers this thread's I/O, CPU and memory priority so index builds don't compete for the disk.
 pub fn lower_io_priority() {
-    use windows::Win32::System::Threading::THREAD_PRIORITY_LOWEST;
+    use windows::Win32::System::Threading::{
+        SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        THREAD_PRIORITY_LOWEST, ThreadPowerThrottling,
+    };
     // Background mode lowers I/O and memory priority only, so CPU is lowered separately; EcoQoS
     // keeps the thread on efficiency cores. Each is a hint: the index builds either way.
     // SAFETY: GetCurrentThread returns a pseudo handle that needs no closing.
@@ -107,49 +107,22 @@ pub fn lower_io_priority() {
     if let Err(err) = unsafe { SetThreadPriority(thread, THREAD_PRIORITY_LOWEST) } {
         log::debug!("could not lower CPU priority: {err}");
     }
-    if let Err(err) = set_thread_ecoqos(true) {
-        log::debug!("could not turn on EcoQoS: {err}");
-    }
-}
-
-/// Takes this thread out of EcoQoS, which the whole process is in while Arke waits in the
-/// background (`process::set_background_priority`): for a thread that other programs wait on, which
-/// sleeps until they ask and must answer at once then. A hint; `who` names the thread in the log
-/// line when Windows turns it down.
-pub(crate) fn opt_out_of_ecoqos(who: &str) {
-    if let Err(err) = set_thread_ecoqos(false) {
-        log::debug!("{who}: could not opt out of EcoQoS: {err}");
-    }
-}
-
-/// This thread in EcoQoS (`on`), or explicitly not, whatever the process asks for: the control bit
-/// set, with the state bit set or clear.
-fn set_thread_ecoqos(on: bool) -> windows::core::Result<()> {
-    use windows::Win32::System::Threading::{
-        SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
-        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
-        ThreadPowerThrottling,
-    };
     let state = THREAD_POWER_THROTTLING_STATE {
         Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
-        StateMask: if on {
-            THREAD_POWER_THROTTLING_EXECUTION_SPEED
-        } else {
-            0
-        },
+        StateMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
     };
-    // SAFETY: a pseudo handle for this thread, which needs no closing.
-    let me = unsafe { GetCurrentThread() };
-    // SAFETY: only this thread changes; state is a valid THREAD_POWER_THROTTLING_STATE of the
-    // size passed.
-    unsafe {
+    // SAFETY: as above; state is a valid THREAD_POWER_THROTTLING_STATE of the size passed.
+    let throttled = unsafe {
         SetThreadInformation(
-            me,
+            thread,
             ThreadPowerThrottling,
             (&raw const state).cast(),
             u32::try_from(size_of::<THREAD_POWER_THROTTLING_STATE>()).unwrap_or(12),
         )
+    };
+    if let Err(err) = throttled {
+        log::debug!("could not turn on EcoQoS: {err}");
     }
 }
 
@@ -284,33 +257,6 @@ pub fn snap_to_default_button() -> bool {
     asked.is_ok() && on.as_bool()
 }
 
-/// How many `ScrollDelta::Lines` GPUI reports for one wheel notch: Windows' "lines per notch"
-/// setting (`SPI_GETWHEELSCROLLLINES`, 3 by default), which GPUI multiplies a wheel delta by, as
-/// it is: a page at a time (`u32::MAX`) is that many lines a notch there too, so dividing by the
-/// same value gives notches back whatever the setting. None at all (0) makes every wheel event 0
-/// lines, which any divisor leaves at 0. A failed query counts as 3, the default. Asked each time:
-/// the user can change it while Arke runs. Reads one system parameter, fine on the UI thread.
-pub fn wheel_lines_per_notch() -> f32 {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-    };
-    let mut lines = 0u32;
-    // SAFETY: lines is a correctly sized out param.
-    let asked = unsafe {
-        SystemParametersInfoW(
-            SPI_GETWHEELSCROLLLINES,
-            0,
-            Some((&raw mut lines).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    if asked.is_err() {
-        3.
-    } else {
-        lines.max(1) as f32
-    }
-}
-
 /// Puts the pointer at (`x`, `y`) on the screen, in physical pixels. A failure (a locked desktop)
 /// is ignored: the pointer just stays where it is.
 pub fn move_cursor_to(x: i32, y: i32) {
@@ -417,25 +363,6 @@ pub fn windows_version() -> Option<(u32, u32, u32)> {
     status
         .is_ok()
         .then_some((info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber))
-}
-
-/// The oldest Windows build Arke is made for: Windows 10 version 1809, which the installer asks
-/// for too (`MinVersion` in installer/arke.iss).
-const OLDEST_BUILD: u32 = 17763;
-
-/// Whether this Windows is older than Arke is made for and lacks what its windows need, so that
-/// opening one would end the program (#2352: Windows Server 2016). The portable exe has no
-/// installer in front of it that says so. A build in between that has it is let through.
-pub fn too_old_for_windows() -> bool {
-    use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory5,
-    };
-    if windows_version().is_none_or(|(_, _, build)| build >= OLDEST_BUILD) {
-        return false;
-    }
-    // SAFETY: a plain creation call. The factory is the one the text system asks for as it starts.
-    let factory = unsafe { DWriteCreateFactory::<IDWriteFactory5>(DWRITE_FACTORY_TYPE_SHARED) };
-    factory.is_err()
 }
 
 /// The HTTP transport WebDAV uses: WinHTTP. `None` when it can't be had (logged): without
@@ -660,41 +587,7 @@ pub fn listed_drives() -> u32 {
     // SAFETY: no arguments; reads the current drive letter bitmask.
     let drives = unsafe { GetLogicalDrives() };
     // SAFETY: plain query; the shell reads the policy, the machine's before the user's.
-    let shown = drives & !unsafe { SHRestricted(REST_NODRIVES) };
-    with_a_root(
-        shown,
-        |letter| {
-            let w = wide(format!("{letter}:\\"));
-            // SAFETY: w is a NUL-terminated "X:\" wide string; reads the recorded drive type only.
-            unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) }
-        },
-        net::remembered_unconnected,
-    )
-}
-
-/// `GetDriveTypeW`: the type can't be determined.
-const DRIVE_UNKNOWN: u32 = 0;
-/// `GetDriveTypeW`: the letter has no root directory (a leftover of a drive that is gone).
-const DRIVE_NO_ROOT_DIR: u32 = 1;
-
-/// `mask` (a bit per letter) without the letters whose drive type says there is nothing behind
-/// them: a program that provides drives can leave a letter assigned when its drive goes, which
-/// File Explorer doesn't list and which can't be opened. `drive_type` gives a letter's
-/// `GetDriveTypeW` number. A mapped drive Windows remembers but hasn't connected (`remembered`,
-/// whatever its network provider) has no root either, and stays: File Explorer lists it with a red
-/// cross, and opening it reconnects it.
-fn with_a_root(
-    mask: u32,
-    drive_type: impl Fn(char) -> u32,
-    remembered: impl Fn(char) -> bool,
-) -> u32 {
-    (0..26u8)
-        .filter(|i| mask & (1 << i) != 0)
-        .filter(|i| {
-            let letter = char::from(b'A' + i);
-            !matches!(drive_type(letter), DRIVE_UNKNOWN | DRIVE_NO_ROOT_DIR) || remembered(letter)
-        })
-        .fold(0u32, |kept, i| kept | (1u32 << i))
+    drives & !unsafe { SHRestricted(REST_NODRIVES) }
 }
 
 /// The drives to list ([`listed_drives`]), each root (`C:\`) with its `GetDriveTypeW` number: what
@@ -792,26 +685,6 @@ pub fn reg_subkeys(root: windows::Win32::System::Registry::HKEY, key: &str) -> V
         out.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
     out
-}
-
-/// Whether a registry key is known to be missing, or there with no subkeys. False when it can't
-/// be opened for any other reason (access denied, the registry busy): that says nothing about
-/// what is in it, unlike an empty [`reg_subkeys`]. Read only.
-pub fn reg_known_empty(root: windows::Win32::System::Registry::HKEY, key: &str) -> bool {
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-    use windows::Win32::System::Registry::{HKEY, KEY_READ, RegOpenKeyExW};
-    use windows::core::Owned;
-    let name = wide(key);
-    let mut handle = HKEY::default();
-    // SAFETY: name is NUL-terminated; the handle is closed by the Owned below.
-    let opened =
-        unsafe { RegOpenKeyExW(root, PCWSTR(name.as_ptr()), None, KEY_READ, &raw mut handle) };
-    if opened.is_err() {
-        return opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND;
-    }
-    // SAFETY: RegOpenKeyExW just opened this key for us; Owned closes it once, when it drops.
-    let _handle = unsafe { Owned::new(handle) };
-    reg_subkeys(root, key).is_empty()
 }
 
 /// A `REG_DWORD` value, or `None`.
@@ -977,43 +850,4 @@ pub fn reg_value_names(root: windows::Win32::System::Registry::HKEY, key: &str) 
         out.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
     out
-}
-
-#[cfg(test)]
-mod drive_letter_tests {
-    use super::*;
-
-    #[test]
-    fn a_letter_with_nothing_behind_it_is_not_listed() {
-        let kinds = |letter: char| match letter {
-            'C' | 'D' => DRIVE_FIXED,
-            'E' => 5,
-            'G' => DRIVE_NO_ROOT_DIR,
-            _ => DRIVE_UNKNOWN,
-        };
-        let mask = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 7);
-        let none_remembered = |_: char| false;
-        assert_eq!(
-            with_a_root(mask, kinds, none_remembered),
-            (1 << 2) | (1 << 3) | (1 << 4)
-        );
-        assert_eq!(with_a_root(0, kinds, none_remembered), 0);
-    }
-
-    #[test]
-    fn a_remembered_unconnected_mapped_drive_is_listed_whatever_its_provider() {
-        let kinds = |letter: char| match letter {
-            'C' => DRIVE_FIXED,
-            'G' => DRIVE_NO_ROOT_DIR,
-            _ => DRIVE_UNKNOWN,
-        };
-        // G: and H: are remembered mappings (one SMB, one from another provider); I: is a letter
-        // left behind with no mapping.
-        let remembered = |letter: char| matches!(letter, 'G' | 'H');
-        let mask = (1 << 2) | (1 << 6) | (1 << 7) | (1 << 8);
-        assert_eq!(
-            with_a_root(mask, kinds, remembered),
-            (1 << 2) | (1 << 6) | (1 << 7)
-        );
-    }
 }

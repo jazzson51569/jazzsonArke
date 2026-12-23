@@ -358,7 +358,7 @@ fn main() {
     let template = std::fs::read_to_string(manifest.join("arke.rc"))
         .unwrap_or_else(|err| panic!("cannot read arke.rc: {err}"));
     let rc = template
-        .replace("@ICON@", &icon.display().to_string().replace('\\', "/"))
+        .replace("@ICON@", &icon_for_rc(&icon).display().to_string().replace('\\', "/"))
         .replace("@FILEVERSION@", &file_version)
         .replace("@VERSION@", &version);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("arke.rc");
@@ -366,4 +366,25 @@ fn main() {
     embed_resource::compile(&out, embed_resource::NONE)
         .manifest_optional()
         .unwrap_or_else(|err| panic!("cannot compile Windows resource arke.rc: {err}"));
+}
+
+/// The icon to embed, from a path RC.EXE can read. RC parses the `.rc` as text in the system's
+/// code page, so a checkout in a folder with characters outside it (`E:\项目\…`) makes the icon's
+/// path come out garbled and RC fails with `cannot open`. The file is copied to a scratch folder
+/// with a plain ASCII path in that case, and the `.rc` names the copy. Answers the icon itself
+/// when its path is already ASCII, and when no ASCII folder is at hand either: a build that fails
+/// on a path this can't help is clearer than one quietly embedding another file.
+fn icon_for_rc(icon: &Path) -> PathBuf {
+    if icon.to_string_lossy().is_ascii() {
+        return icon.to_path_buf();
+    }
+    let scratch = std::env::temp_dir().join("arke-brand");
+    if !scratch.to_string_lossy().is_ascii() {
+        return icon.to_path_buf();
+    }
+    let copy = scratch.join("arke.ico");
+    if std::fs::create_dir_all(&scratch).is_err() || std::fs::copy(icon, &copy).is_err() {
+        return icon.to_path_buf();
+    }
+    copy
 }

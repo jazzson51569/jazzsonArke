@@ -14,8 +14,8 @@ use std::rc::Rc;
 
 use arke_core::SortColumn;
 use gpui::{
-    AnyElement, App, Context, Global, MouseButton, MouseDownEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Window, div, prelude::*, px,
+    AnyElement, Context, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels,
+    Window, div, prelude::*, px,
 };
 
 use super::drop_policy::Role;
@@ -165,9 +165,6 @@ pub(super) struct RowSlots {
     rest: super::path_bar::SlotWidth,
     /// What the row's layout was last logged with (`arke::fold` at debug level, #528).
     logged: Cell<Option<FoldLogged>>,
-    /// What the info and the tools were worked out to take in the frame the slots were last
-    /// measured in (none when the row was squeezed): what the path bar's room is moved by.
-    drawn: Cell<Option<f32>>,
 }
 
 impl RowSlots {
@@ -177,7 +174,6 @@ impl RowSlots {
             tools: super::path_bar::SlotWidth::default(),
             rest: super::path_bar::SlotWidth::default(),
             logged: Cell::new(None),
-            drawn: Cell::new(None),
         }
     }
 }
@@ -271,7 +267,6 @@ impl Explorer {
         self.poll_too_big_ask(window, cx);
         self.poll_redirect_ask(window, cx);
         self.poll_admin_ask(window, cx);
-        self.poll_taken_name(window, cx);
         self.poll_properties_ask(window, cx);
         self.poll_conflict_ask(window, cx);
         self.schedule_notice_dismiss(cx);
@@ -337,7 +332,7 @@ impl Render for Explorer {
                     .rounded(theme::r_paper())
                     .bg(theme::paper())
                     .shadow(theme::elev_2())
-                    .children(backdrop_layer(cx))
+                    .children(backdrop_layer())
                     // Split view: the active side's paper is faintly tinted too, under its rows,
                     // beside its accent edge (D779).
                     .children((self.pane.split && self.pane.active).then(active_tint))
@@ -354,11 +349,14 @@ impl Render for Explorer {
                                     .flex_1()
                                     .min_w_0()
                                     // Grid view has no columns, so no header. Also none while "this
-                                    // PC" has no results (off, no text, still building).
+                                    // PC" has no results (off, no text, still building), and none
+                                    // over the filter results, which head themselves (the count,
+                                    // as Listary's do) and show no columns.
                                     .when(
                                         self.failed.is_none()
                                             && (self.search.mode
                                                 || self.view_mode == ViewMode::Details)
+                                            && !self.filter_two_lines()
                                             && !(self.search.global
                                                 && self.search.results.is_none()),
                                         |d| d.child(self.render_header(cx)),
@@ -407,6 +405,7 @@ impl Explorer {
         el.on_action(cx.listener(Self::unless_asking(Self::go_back)))
             .on_action(cx.listener(Self::unless_asking(Self::go_forward)))
             .on_action(cx.listener(Self::unless_asking(Self::go_up)))
+            .on_action(cx.listener(Self::unless_asking(Self::file_list_backspace)))
             .on_action(cx.listener(Self::unless_asking(Self::refresh)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_path_bar)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_filter)))
@@ -415,6 +414,7 @@ impl Explorer {
             .on_action(cx.listener(Self::unless_asking(Self::toggle_search_mode)))
             .on_action(cx.listener(Self::unless_asking(Self::copy_as_path)))
             .on_action(cx.listener(Self::unless_asking(Self::add_to_shelf)))
+            .on_action(cx.listener(Self::unless_asking(Self::add_to_launcher)))
             .on_action(cx.listener(Self::unless_asking(Self::toggle_hidden)))
             .on_action(cx.listener(Self::unless_asking(Self::toggle_extensions)))
             .on_action(cx.listener(Self::unless_asking(Self::toggle_preview_details)))
@@ -511,7 +511,6 @@ impl Explorer {
             // A split tab's preview pane is drawn once for the tab, not by each side.
             wants_preview: self.display.preview_pane && (!self.pane.split || self.columns_active()),
             preview_user: crate::prefs::preview_width(),
-            preview_room: crate::prefs::preview_room(),
             parent_w: Self::parent_column_width(),
             current_w: crate::prefs::view_column_width(crate::prefs::ViewColumn::Current),
             location_w: crate::prefs::width(crate::prefs::Col::Location),
@@ -683,14 +682,8 @@ impl Explorer {
 
 /// Background image covering the list paper, drawn underneath (gpui reads and decodes it in the
 /// background). None if unset.
-fn backdrop_layer(cx: &mut App) -> Option<impl IntoElement> {
+fn backdrop_layer() -> Option<impl IntoElement> {
     let (path, opacity) = theme::backdrop()?;
-    // The first frame it is drawn in (again, after it was dropped): from now on it is held in
-    // memory and can be given back.
-    if !cx.has_global::<BackdropHeld>() {
-        cx.set_global(BackdropHeld);
-        crate::droppable::register(cx, "background image", drop_backdrop);
-    }
     Some(
         div()
             .absolute()
@@ -706,33 +699,6 @@ fn backdrop_layer(cx: &mut App) -> Option<impl IntoElement> {
                     .object_fit(gpui::ObjectFit::Cover),
             ),
     )
-}
-
-/// Present while the background image is held in memory: drawn since the app started or since it
-/// was last dropped. Tells [`drop_backdrop`] there is something to free, and that asking GPUI for
-/// the image now would not start a decode nobody wants.
-struct BackdropHeld;
-
-impl Global for BackdropHeld {}
-
-/// Gives back the background image's pixels and its copies in the windows' GPU memory, once no
-/// window is left to draw it (`crate::droppable`). Open windows keep it: dropping it under them
-/// would show an empty paper until it was decoded again, and a minimized one is restored to it. The
-/// next window decodes it again.
-fn drop_backdrop(cx: &mut App, _reason: crate::droppable::Reason) {
-    if !cx.has_global::<BackdropHeld>() || !cx.windows().is_empty() {
-        return;
-    }
-    cx.remove_global::<BackdropHeld>();
-    let Some((path, _)) = theme::backdrop() else {
-        return;
-    };
-    let resource = gpui::Resource::from(path);
-    // Already loaded here (the flag above says it was drawn), so this starts nothing.
-    if let Some(Ok(image)) = cx.fetch_asset::<gpui::ImgResourceLoader>(&resource) {
-        crate::media::drop_image_later(image, cx);
-    }
-    cx.remove_asset::<gpui::ImgResourceLoader>(&resource);
 }
 
 impl Explorer {

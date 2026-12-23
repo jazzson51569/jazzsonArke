@@ -3,19 +3,18 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use arke_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
-use super::enter::{EnterIn, as_folder, folder_shortcut_target, is_shortcut_file, opens_here};
+use super::enter::{EnterIn, as_folder, opens_here};
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
     Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
-    ExtendPageUp, ExtendPrev, ExtendRight, GoUp, InvertSelection, MoveLeft, MoveRight,
-    OpenInNewTab, OpenInSplit, OpenLocation, OpenSelected, SelectAll, SelectFirst, SelectLast,
-    SelectNext, SelectPageDown, SelectPageUp, SelectPrev, ShowProperties, SpacePreview, Step,
-    ToggleCursor, ViewColumns, ViewDetails, ViewMode, preview, spawn_thread,
+    ExtendPageUp, ExtendPrev, ExtendRight, FilterBackspace, GoUp, InvertSelection, MoveLeft,
+    MoveRight, OpenInNewTab, OpenInSplit, OpenLocation, OpenSelected, SelectAll, SelectFirst,
+    SelectLast, SelectNext, SelectPageDown, SelectPageUp, SelectPrev, ShowProperties, SpacePreview,
+    Step, ToggleCursor, ViewColumns, ViewDetails, ViewMode, preview, spawn_thread,
 };
 use crate::press_guard::is_double_click;
 use crate::settings::Density;
@@ -282,12 +281,26 @@ impl Explorer {
     /// Split panes are half width, so outside compact density their rows are tighter than the
     /// density's.
     pub(crate) fn row_height(&self) -> Pixels {
-        match self.display.density {
+        let height = match self.display.density {
             Density::Compact => theme::h_row_compact(),
             _ if self.pane.split => theme::h_row_tight(),
             Density::Standard => theme::h_row(),
             Density::Comfortable => theme::h_row_comfortable(),
+        };
+        if self.filter_two_lines() {
+            // The second line (the item's folder), as tall as a 12 px text line plus the gap
+            // above it.
+            height + theme::fs_12() * theme::LH_TIGHT + theme::s_2()
+        } else {
+            height
         }
+    }
+
+    /// Whether the list is drawing the filter results as Listary does: the name over the folder
+    /// it is in, two lines a row (`view/list.rs`). Details only; the other views draw their items
+    /// their own way, and search results are their own list.
+    pub(crate) fn filter_two_lines(&self) -> bool {
+        !self.search.mode && self.view_mode == ViewMode::Details && self.is_filtering()
     }
 
     pub(super) fn page_rows(&self, window: &Window) -> usize {
@@ -597,10 +610,15 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A filter takes Space as a letter: it separates the terms typed (`bg cs`).
+        if self.list_focus.is_focused(window) && self.is_filtering() {
+            self.filter_typed(" ", cx);
+            cx.stop_propagation();
+            return;
+        }
         let elsewhere = !self.list_focus.is_focused(window)
             || self.confirm_dialog.is_open()
-            || self.similar_focused()
-            || self.typeahead.is_typing(Instant::now());
+            || self.similar_focused();
         if elsewhere {
             cx.propagate();
             return;
@@ -817,6 +835,9 @@ impl Explorer {
         crate::search_history::SearchHistory::record(&path, false, cx);
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
+        let shortcut = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
         let archive = as_folder(&path);
         spawn_thread("shell-open", move || {
             if let Some(folder) = archive
@@ -825,7 +846,7 @@ impl Explorer {
                 let _ = tx.send(AppEvent::OpenFolder(folder));
                 return;
             }
-            if let Some(target) = folder_shortcut_target(&*shell, &path) {
+            if shortcut && let Some((target, true)) = shell.shortcut_target(&path) {
                 let _ = tx.send(AppEvent::OpenFolder(target));
                 return;
             }
@@ -882,8 +903,9 @@ impl Explorer {
             .into_iter()
             .partition(|path| arke_core::archive_path::in_archive(path));
         self.open_packed(packed, cx);
-        let (shortcuts, files): (Vec<_>, Vec<_>) =
-            paths.into_iter().partition(|p| is_shortcut_file(p));
+        let is_shortcut =
+            |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+        let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
         for path in shortcuts {
             self.open_file(path, cx);
         }
@@ -1005,7 +1027,7 @@ impl Explorer {
             self.open_row_in_tab(ix, m.shift, cx);
         }
         if let Some(base) = marquee_base {
-            self.start_row_marquee(ix, event.position, base, m.control);
+            self.start_row_marquee(ix, event.position, base);
         }
         cx.notify();
     }
@@ -1152,13 +1174,6 @@ impl Explorer {
             {
                 return;
             }
-            // Resting on one of several selected hits keeps them, so they can be dragged (#1949).
-            if self.search_pick.picked
-                && self.search_pick.selection.len() > 1
-                && self.search_pick.selection.contains(name)
-            {
-                return;
-            }
             self.search_select_only(ix);
             self.press.on_release = None;
             cx.notify();
@@ -1169,11 +1184,6 @@ impl Explorer {
             return;
         }
         if self.selection.len() == 1 && self.selection.contains(name) && self.cursor == Some(ix) {
-            return;
-        }
-        // Resting on one of several selected items keeps them, so the user can press on it and
-        // drag them all (#1949).
-        if self.selection.len() > 1 && self.selection.contains(name) {
             return;
         }
         self.selection.select_only(&view, ix);
@@ -1271,8 +1281,7 @@ impl Explorer {
         self.open_row_in_tab(ix, activate, cx);
     }
 
-    /// Opens item `ix` in a new tab when it is a folder, an archive Arke goes into or a shortcut
-    /// to a folder (#875).
+    /// Opens item `ix` in a new tab when it is a folder, or an archive Arke goes into.
     fn open_row_in_tab(&self, ix: usize, activate: bool, cx: &mut Context<Self>) {
         match self.path_at(ix) {
             Some((path, true)) => cx.emit(ExplorerEvent::OpenInNewTab { path, activate }),
@@ -1281,8 +1290,21 @@ impl Explorer {
         }
     }
 
-    /// Type-to-select in the list. Disabled while filtering or searching, where keys go to the
-    /// filter box.
+    /// Backspace on the list: takes back a character of the filter, or goes up a folder when
+    /// nothing is filtered (the key's usual meaning, as in File Explorer).
+    pub(super) fn file_list_backspace(
+        &mut self,
+        _: &FilterBackspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.filter_backspace(cx) {
+            self.go_up(&GoUp, window, cx);
+        }
+    }
+
+    /// The list's own keys: a character typed filters the list (`sort_filter.rs`), and Space is
+    /// Quick Look's key unless a filter is being typed.
     pub(super) fn on_list_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1317,43 +1339,20 @@ impl Explorer {
             cx.stop_propagation();
             return;
         }
-        if text == " " && self.similar_focused() {
-            self.toggle_similar(cx);
-            cx.stop_propagation();
+        // Space starts no filter: it is the Quick Look key. Inside one it is a letter, so `bg cs`
+        // can be typed. On the "Similar results" row it opens or closes it.
+        if text == " " && !self.is_filtering() {
+            if self.similar_focused() {
+                self.toggle_similar(cx);
+                cx.stop_propagation();
+            }
             return;
         }
-        // Taken here, the key is stopped, so Windows doesn't also make it a character for the
-        // list's input method handler (`list_ime.rs`): a letter counts once.
-        if self.type_ahead(text, event.is_held, cx) {
+        // Typed in the list, a character filters it, as in Listary (it is stopped here so Windows
+        // doesn't also make it a character for the list's input method handler, `list_ime.rs`: a
+        // letter counts once).
+        if self.filter_typed(text, cx) {
             cx.stop_propagation();
         }
-    }
-
-    /// Type-to-select with `text`, typed or committed by an input method (`list_ime.rs`). When no
-    /// name matches, the system's default sound says so, as in File Explorer (#1693); not for the
-    /// repeats of a key `held` down. False when the list takes no type-ahead now: Space outside a
-    /// name being typed, searching or filtering (the keys go to the search box), nothing listed.
-    pub(super) fn type_ahead(&mut self, text: &str, held: bool, cx: &mut Context<Self>) -> bool {
-        // Space starts no type-ahead: it is the Quick Look command's key (`space_preview_action`),
-        // and with that key cleared it does nothing. Inside a name being typed it is a letter.
-        if text == " " && !self.typeahead.is_typing(Instant::now()) {
-            return false;
-        }
-        if self.search.mode || self.is_filtering() {
-            return false;
-        }
-        // The list on screen, so a match inside an expanded folder lands on its own row.
-        let Some(list) = self.view() else {
-            return false;
-        };
-        let found = self
-            .typeahead
-            .input(text, Instant::now(), &list, self.cursor);
-        if let Some(ix) = found {
-            self.select_index(ix, cx);
-        } else if !held {
-            self.services.shell.beep();
-        }
-        true
     }
 }

@@ -95,12 +95,9 @@ fn the_sort_flyout_sorts_the_list(cx: &mut TestAppContext) {
         "the same as a click on the Size header"
     );
     assert!(is_open(&view, cx), "stays open");
-    // The column already sorted by turns the other way, and back.
-    for ascending in [true, false] {
-        click(cx, "sort-by-size");
-        let sort = view.update(cx, |v, _| v.sort);
-        assert_eq!((sort.column, sort.ascending), (SortColumn::Size, ascending));
-    }
+    // The column already sorted by keeps its direction.
+    click(cx, "sort-by-size");
+    assert!(!view.update(cx, |v, _| v.sort.ascending));
 
     click(cx, "sort-ascending");
     wait_until(cx, &view, "smallest first", |v| {

@@ -61,10 +61,15 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     super::dialog_keys::release(cx, key);
 }
 
-/// The settings, which hold nothing the window records as it goes (its tabs, place and recent
-/// folders are kept apart, `session_state.rs`): only what the page sets.
+/// The settings without what the window itself records as it goes (its tabs, place and
+/// recent folders), which nothing on the page sets.
 fn chosen(cx: &mut VisualTestContext) -> Settings {
-    settings(cx)
+    let mut s = settings(cx);
+    s.session = crate::settings::Session::default();
+    s.session_windows.clear();
+    s.window = None;
+    s.recent.clear();
+    s
 }
 
 /// `before` as Get started leaves it when nothing else was picked: the page is done, and the

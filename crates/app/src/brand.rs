@@ -20,12 +20,25 @@ fn png(bytes: &'static [u8]) -> Arc<Image> {
 
 /// Sidebar mark: 16 px, centered on the sidebar's icon column (the Home row and the tree icons
 /// below it), with a little more room before the back button than between the nav buttons.
-pub(crate) fn sidebar_mark() -> impl IntoElement {
+///
+/// The build's version sits under it, as small as it is: the top row has no width to spare beside
+/// the mark (four buttons and the sidebar's own need it all at the default width), and the number
+/// a person reads off the window belongs with the brand. Bumped by hand in `build_info.rs`.
+pub(crate) fn mark_with_version() -> impl IntoElement {
     div()
         .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
         .ml(theme::s_4())
-        .mr(theme::s_8())
         .child(img(SMALL.clone()).size(theme::icon()))
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme::fs_11())
+                .text_color(theme::text_subtle())
+                .child(crate::build_info::DISPLAY_VERSION),
+        )
 }
 
 /// About page mark, shown next to the app name and version. 62 px: the drawing sits within its

@@ -21,7 +21,6 @@ use gpui::{
 use super::super::told_highlight;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::media::ItemPicture;
 use crate::shell::KnownFolder;
 use crate::text_input::TextInput;
 use crate::theme;
@@ -61,12 +60,21 @@ pub(crate) fn shown_file_name(path: &Path, show_ext: bool) -> SharedString {
     shown_name(&file, show_ext)
 }
 
+/// What a row's highlight fills: the wash that keeps a gap between two rows, as File Explorer has
+/// it, or the row whole, flat, as Listary fills the filter results.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::explorer) enum RowFill {
+    Gapped,
+    Whole,
+}
+
 /// A list row's highlight: its selection background, cursor ring, hover wash and drop target.
 /// It stays [`theme::row_wash_inset`] inside the row at the top and bottom, so neighbouring
 /// highlighted rows keep a gap, as in File Explorer (#448), while the whole row stays the pointer
 /// target. It lies under the row's content and follows the row's hover and the drag over it
 /// through the row's `group`; `drop_ok` is the row's own answer to that drag (`None`: the row
-/// isn't a drop target).
+/// isn't a drop target). `fill`: [`RowFill::Whole`] for the filter results, which Listary fills
+/// whole, with the accent itself under the selected one and no gap between them.
 pub(in crate::explorer) fn row_wash(
     ix: usize,
     group: &SharedString,
@@ -74,8 +82,10 @@ pub(in crate::explorer) fn row_wash(
     is_cursor: bool,
     focused: bool,
     drop_ok: Option<Rc<Cell<bool>>>,
+    fill: RowFill,
 ) -> gpui::Div {
-    let inset = theme::row_wash_inset();
+    let flat = fill == RowFill::Whole;
+    let inset = if flat { Pixels::ZERO } else { theme::row_wash_inset() };
     div()
         .debug_selector(move || format!("row-wash-{ix}"))
         .absolute()
@@ -83,14 +93,20 @@ pub(in crate::explorer) fn row_wash(
         .right_0()
         .top(inset)
         .bottom(inset)
-        .rounded(theme::r_row())
+        .rounded(if flat { Pixels::ZERO } else { theme::r_row() })
         .border_1()
         .border_color(if is_cursor && focused {
             theme::signal_line()
         } else {
             theme::clear()
         })
-        .when(is_selected, |d| d.bg(theme::list_selection(focused)))
+        .when(is_selected, |d| {
+            d.bg(if flat {
+                theme::signal()
+            } else {
+                theme::list_selection(focused)
+            })
+        })
         .when(!is_selected, |d| {
             d.group_hover(group.clone(), |s| s.bg(theme::wash()))
         })
@@ -369,14 +385,13 @@ impl gpui::Element for OverItems {
 /// arrow of a symlink or junction.
 pub(crate) fn entry_visual(
     entry: &Entry,
-    image: Option<ItemPicture>,
+    image: Option<Arc<RenderImage>>,
     image_size: Pixels,
     icon_size: Pixels,
     scale: f32,
 ) -> AnyElement {
     let visual = match image {
-        Some(own) if own.own_icon => file_icon(own.image, image_size),
-        Some(own) => own_visual(own.image, image_size, icon_size, scale),
+        Some(image) => own_visual(image, image_size, icon_size, scale),
         None => entry_icon(entry, icon_size),
     };
     if entry.is_link() {
@@ -386,9 +401,9 @@ pub(crate) fn entry_visual(
 }
 
 /// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,
-/// by path key, from the [`crate::known_places::KnownMap`]: the shell finds them where they are, a
-/// moved one (`D:\Downloads`) too (#915, #1820). Made once per frame; in nearly every folder it
-/// holds none, and then asks nothing of a row.
+/// by path key: [`crate::shell::Shell::load_places`] finds them where they are, a moved one
+/// (`D:\Downloads`) too (#915). Made once per frame; in nearly every folder it holds none, and
+/// then asks nothing of a row.
 pub(crate) struct KnownHere {
     dir: PathBuf,
     places: Vec<(String, KnownFolder)>,
@@ -396,17 +411,21 @@ pub(crate) struct KnownHere {
 
 impl KnownHere {
     /// The known folders with an icon of their own ([`known_folder_icon`]) in or under `dir`.
-    pub(crate) fn new(dir: &Path, known: &crate::known_places::KnownMap) -> Self {
+    pub(crate) fn new(dir: &Path, places: &[crate::shell::Place]) -> Self {
         let mut dir_key = None;
         let mut found = Vec::new();
-        for (key, kind) in known.folders() {
+        for place in places {
+            let crate::shell::PlaceKind::Folder(kind) = place.kind else {
+                continue;
+            };
             if known_glyph(kind).is_none() {
                 continue;
             }
             let here: &str = dir_key.get_or_insert_with(|| arke_core::path::key(dir));
+            let key = arke_core::path::key(&place.path);
             // No folder: the hits of a search of the whole PC, named by their whole path.
-            if here.is_empty() || (key != here && arke_core::path::key_within(key, here)) {
-                found.push((key.to_owned(), kind));
+            if here.is_empty() || (key != here && arke_core::path::key_within(&key, here)) {
+                found.push((key, kind));
             }
         }
         Self {
@@ -604,19 +623,7 @@ pub(super) fn is_system_icon_image(width: i32, height: i32, icon_size: Pixels, s
     }
 }
 
-/// The icon in a file itself, a program's or a shortcut's, `size` wide: as big as a thumbnail, as
-/// in File Explorer (#2315).
-pub(super) fn file_icon(icon: Arc<RenderImage>, size: Pixels) -> AnyElement {
-    img(icon)
-        .debug_selector(|| "file-icon".to_owned())
-        .size(size)
-        .flex_none()
-        .object_fit(ObjectFit::Contain)
-        .into_any_element()
-}
-
-/// An item's own picture: its thumbnail, `image_size` wide, or the icon of its type or the one its
-/// folder was given, `icon_size` wide.
+/// An item's own picture: its thumbnail, `image_size` wide, or its icon, `icon_size` wide.
 pub(super) fn own_visual(
     image: Arc<RenderImage>,
     image_size: Pixels,
@@ -835,7 +842,7 @@ mod whole_pc_hit_tests {
             path: PathBuf::from(r"D:\My files\Downloads"),
             kind: PlaceKind::Folder(KnownFolder::Downloads),
         }];
-        let here = KnownHere::new(Path::new(""), &crate::known_places::KnownMap::of(&places));
+        let here = KnownHere::new(Path::new(""), &places);
         assert_eq!(
             here.of(&hit(r"D:\My files\Downloads")),
             Some(KnownFolder::Downloads)

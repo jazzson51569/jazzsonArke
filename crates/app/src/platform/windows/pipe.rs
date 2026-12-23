@@ -10,8 +10,8 @@ use arke_indexd::sec::{
     OwnedHandle, SecurityDescriptor, current_user_sid, is_plain_sid, token_user_sid,
 };
 use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ,
-    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
+    GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows::Win32::Security::{RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY};
 use windows::Win32::Storage::FileSystem::{
@@ -38,6 +38,13 @@ use crate::instance::{
 const MAX_MESSAGE_BYTES: usize = 128 * 1024;
 
 fn pipe_name() -> Vec<u16> {
+    // The name follows this process and its user only, and is asked for again on every instance
+    // created: it is built once.
+    static NAME: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    NAME.get_or_init(build_pipe_name).clone()
+}
+
+fn build_pipe_name() -> Vec<u16> {
     let mut session = 0u32;
     // SAFETY: no arguments; returns this process's ID.
     let pid = unsafe { GetCurrentProcessId() };
@@ -128,6 +135,9 @@ fn create_instance(name: &[u16], first: bool, sddl: &str) -> Option<Pipe> {
         )
     };
     if handle.is_invalid() || handle == INVALID_HANDLE_VALUE {
+        // SAFETY: no arguments; reads this thread's last error, set by the call above.
+        let error = unsafe { GetLastError() };
+        log::warn!("resident pipe: cannot create an instance (win32 {})", error.0);
         return None;
     }
     // SAFETY: CreateNamedPipeW returned a new handle that only this function holds.
@@ -162,7 +172,10 @@ fn listen_at(name: Vec<u16>) -> Option<Listener> {
 
 /// [`listen_at`] for the user `sid`.
 fn listen_as(name: Vec<u16>, sid: String) -> Option<Listener> {
-    let sddl = pipe_sddl(&sid)?;
+    let Some(sddl) = pipe_sddl(&sid) else {
+        log::error!("resident pipe: this user's SID is not plain SDDL, not serving");
+        return None;
+    };
     let first = create_instance(&name, true, &sddl)?;
     Some(Listener { first, name, sid })
 }
@@ -182,6 +195,7 @@ fn client_sid(pipe: &Pipe) -> Option<String> {
     // SAFETY: plain Win32 call. If reverting fails the thread would keep the client's identity,
     // so go no further.
     if unsafe { RevertToSelf() }.is_err() {
+        log::error!("resident pipe: cannot stop impersonating the client, ending the process");
         std::process::abort();
     }
     opened.ok()?;
@@ -220,19 +234,7 @@ fn serve_for<R: Into<Reply>>(
                 if let Err(err) = connected
                     && err.code() != ERROR_PIPE_CONNECTED.to_hresult()
                 {
-                    if err.code() == ERROR_NO_DATA.to_hresult() {
-                        // A client connected and left before this. The instance reports it until it
-                        // is disconnected, and takes nobody else meanwhile.
-                        log::info!("resident pipe: a client left before it was served");
-                        // SAFETY: current.0 is a valid pipe HANDLE.
-                        if let Err(err) = unsafe { DisconnectNamedPipe(*current.0) } {
-                            log::warn!("resident pipe disconnect failed: {err}");
-                        } else {
-                            continue;
-                        }
-                    } else {
-                        log::warn!("resident pipe connect failed: {err}");
-                    }
+                    log::warn!("resident pipe connect failed: {err}");
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
@@ -646,20 +648,6 @@ mod tests {
             );
         }
         assert!(listen_at(name).is_none());
-    }
-
-    /// A client that connects and is gone before the server gets to it doesn't stop the server from
-    /// answering the ones after it.
-    #[test]
-    fn a_client_gone_before_its_turn_is_passed_over() {
-        let name = test_pipe("gone");
-        let listener = listen_at(name.clone()).unwrap();
-        drop(connect(&name).ok().unwrap());
-        serve(listener, |_| true);
-        assert_eq!(
-            send_to(name, &open_req(1), Duration::from_secs(10)),
-            SendOutcome::Delivered
-        );
     }
 
     /// `--quit` from one copy of Arke leaves another copy's resident process running.

@@ -2,6 +2,16 @@
 # targets it stops proc-macros from building (#57).
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+# rust-lld (rustup puts it on PATH) links much faster than MSVC's link.exe, which spends a good
+# part of a release build on the last step.
+linker = "rust-lld.exe"
+
+[build]
+# Parallel jobs for `cargo build` and `cargo check`, so the crates that don't depend on each other
+# are compiled at the same time. 16 has crashed rustc on some machines
+# (STATUS_ILLEGAL_INSTRUCTION in a build script); 8 has held up everywhere it was tried. Pass `-j`
+# to cargo for a single run that needs more or fewer.
+jobs = 8
 
 [alias]
 # The workspace has two binaries (arke, arke-indexd)

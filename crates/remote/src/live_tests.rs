@@ -354,42 +354,6 @@ fn a_download_sent_to_another_server_waits_to_be_allowed_over_winhttp() {
     );
 }
 
-/// #2094: a server that answers a folder asked for without the slash with a 301 to the slashed
-/// address: listing, moving and deleting a folder work through the real WinHTTP transport.
-#[cfg(windows)]
-#[test]
-fn folders_work_on_a_server_that_redirects_to_the_slash_over_winhttp() {
-    use crate::testing_dav::{DavOptions, serve_dav_with};
-    let (root, _root) = temp_dir("dav-slash");
-    let (cache, _cache) = temp_dir("dav-slash-cache");
-    std::fs::create_dir_all(root.join("folder").join("inner")).unwrap();
-    std::fs::write(root.join("folder").join("a.txt"), b"hello").unwrap();
-    let port = serve_dav_with(
-        root.clone(),
-        DavOptions {
-            slash_redirects: true,
-            ..DavOptions::default()
-        },
-    );
-    let hub = Remotes::new(RemotesConfig {
-        known_hosts: None,
-        cache_dir: cache,
-        secrets: Arc::new(crate::creds::NoSecrets),
-        transport: Arc::new(crate::http::WinHttp::new().unwrap()),
-        portable: Arc::new(crate::mtp::NoDevices),
-    });
-    let url = RemoteUrl::from_path(Path::new(&format!("http://{USER}@127.0.0.1:{port}/"))).unwrap();
-    hub.sign_in(&url, Some(PASSWORD.into()), false).unwrap();
-    let folder = url.join("folder");
-    assert_eq!(listed(&hub, &folder).len(), 2);
-    assert!(hub.stat(&folder).unwrap().is_dir_like());
-    hub.rename(&folder, &url.join("moved")).unwrap();
-    assert!(root.join("moved").join("a.txt").is_file());
-    assert!(!root.join("folder").exists());
-    hub.delete(&url.join("moved"), &NoProgress).unwrap();
-    assert!(!root.join("moved").exists());
-}
-
 fn ftp_url(port: u16, user: Option<&str>) -> RemoteUrl {
     let at = user.map_or_else(String::new, |user| format!("{user}@"));
     RemoteUrl::from_path(Path::new(&format!("ftp://{at}127.0.0.1:{port}/"))).unwrap()
@@ -815,6 +779,7 @@ fn works_against_a_real_ftp_server() {
 /// without.
 #[test]
 #[ignore = "benchmark; run manually"]
+#[expect(clippy::print_stdout, reason = "the result")]
 fn sftp_speed() {
     let (root, _root) = temp_dir("speed");
     let (cache, _cache) = temp_dir("speed-cache");
@@ -825,46 +790,21 @@ fn sftp_speed() {
         Err(RemoteError::HostKeyUnknown(key)) => hub.trust(&key).unwrap(),
         other => panic!("expected an unknown host key, got {other:?}"),
     }
+    let median = |what: &str, times: usize, run: &dyn Fn()| {
+        let mut took: Vec<_> = (0..times)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                run();
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        println!("{what}: median {:?}, best {:?}", took[times / 2], took[0]);
+    };
     median("sign in", 21, &|| {
         hub.disconnect(&url);
         hub.sign_in(&url, Some(PASSWORD.into()), false).unwrap();
     });
-    up_and_down(&hub, &url, &cache);
-}
-
-/// [`sftp_speed`] over FTP, which nothing encrypts: what is timed is this crate's own code.
-#[test]
-#[ignore = "benchmark; run manually"]
-fn ftp_speed() {
-    let (root, _root) = temp_dir("ftp-speed");
-    let (cache, _cache) = temp_dir("ftp-speed-cache");
-    let server = serve_ftp(root, FtpOptions::default());
-    let url = RemoteUrl::from_path(Path::new(&format!(
-        "ftp://{USER}@127.0.0.1:{}/",
-        server.port
-    )))
-    .unwrap();
-    let hub = remotes(&cache);
-    hub.sign_in(&url, Some(PASSWORD.into()), false).unwrap();
-    up_and_down(&hub, &url, &cache);
-}
-
-/// Prints how long `run` takes, the median and the best of `times`.
-#[expect(clippy::print_stdout, reason = "the result of a benchmark")]
-fn median(what: &str, times: usize, run: &dyn Fn()) {
-    let mut took: Vec<_> = (0..times)
-        .map(|_| {
-            let started = std::time::Instant::now();
-            run();
-            started.elapsed()
-        })
-        .collect();
-    took.sort();
-    println!("{what}: median {:?}, best {:?}", took[times / 2], took[0]);
-}
-
-/// Times 256 MB to the server and back.
-fn up_and_down(hub: &Remotes, url: &RemoteUrl, cache: &Path) {
     let data = vec![7u8; 256 * 1024 * 1024];
     let file = url.join("big.bin");
     median("256 MB up", 7, &|| {

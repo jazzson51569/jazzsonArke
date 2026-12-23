@@ -7,7 +7,9 @@ use std::time::Instant;
 use arke_core::NavKind;
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
-use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Tab, Workspace, home};
+use super::{
+    CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Tab, Workspace, home, panes,
+};
 use crate::explorer::Explorer;
 use crate::settings::SettingsStore;
 
@@ -19,7 +21,8 @@ pub(super) struct ClosedTab {
     paths: Vec<PathBuf>,
     at: usize,
     active_pane: usize,
-    ratio: f32,
+    /// The layout its panes were split into (a tab of one pane: none).
+    layout: Option<panes::PaneLayout>,
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
@@ -251,14 +254,12 @@ impl Workspace {
             tab.panes
                 .iter()
                 .position(|pane| {
-                    self.page_title(pane.view.entity_id()).is_none() && {
-                        let view = pane.view.read(cx);
-                        view.display_path()
+                    self.page_title(pane.view.entity_id()).is_none()
+                        && pane
+                            .view
+                            .read(cx)
+                            .display_path()
                             .is_some_and(|p| crate::explorer::same_folder(p, path))
-                            // A folder shortcut asked for again (#1891): the tab that went
-                            // through it shows its target.
-                            || view.reached_through(path)
-                    }
                 })
                 .map(|pane| (t, pane))
         })
@@ -436,7 +437,7 @@ impl Workspace {
         Some(ClosedTab {
             page,
             active_pane: tab.active_pane.min(paths.len() - 1),
-            ratio: tab.ratio,
+            layout: self.kept_layout(ix, cx),
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
             synced: tab.synced,
@@ -528,9 +529,16 @@ impl Workspace {
         }
         if let Some(second) = paths.next() {
             self.split(at, second, window, cx);
+            for path in paths {
+                self.append_pane(at, path, window, cx);
+            }
             if let Some(tab) = self.tabs.get_mut(at) {
-                tab.ratio = closed.ratio;
-                tab.synced = closed.synced;
+                let panes = tab.panes.len();
+                tab.layout = closed
+                    .layout
+                    .filter(|layout| layout.valid(panes))
+                    .unwrap_or_else(|| panes::PaneLayout::chain(panes, 0.5));
+                tab.synced = closed.synced && tab.is_pair();
             }
             self.activate_pane(at, closed.active_pane, window, cx);
         }
@@ -835,7 +843,7 @@ impl Workspace {
     }
 
     /// Closes side `side` of split tab `tab_ix`, remembered for Ctrl+Shift+T, which brings it
-    /// back as a tab of its own. The other side is left as the tab's only pane.
+    /// back as a tab of its own. Its split closes up around the other side, which takes its room.
     pub(super) fn close_pane(
         &mut self,
         tab_ix: usize,
@@ -844,9 +852,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get(tab_ix).filter(|t| t.is_split()) else {
+            log::debug!("close pane: tab {tab_ix} is not split");
             return;
         };
-        let side = side.min(1);
+        if side >= tab.panes.len() {
+            log::debug!(
+                "close pane: tab {tab_ix} has {} panes, {side} isn't one of them",
+                tab.panes.len()
+            );
+            return;
+        }
         if let Some(path) = tab.panes[side]
             .view
             .read(cx)
@@ -858,7 +873,7 @@ impl Workspace {
                 paths: vec![path],
                 at: tab_ix + side,
                 active_pane: 0,
-                ratio: 0.5,
+                layout: None,
                 pinned: false,
                 name: None,
                 synced: false,
@@ -868,15 +883,40 @@ impl Workspace {
             });
         }
         let tab = &mut self.tabs[tab_ix];
+        let order = tab.layout.order();
+        let rebuilt = tab.layout.without(side);
+        // The pane that takes its place: the next one drawn, or the one before it.
+        let place = order.iter().position(|&pane| pane == side).unwrap_or(0);
+        let heir = order
+            .get(place + 1)
+            .or_else(|| order.get(place.wrapping_sub(1)))
+            .copied();
+        let active = match tab.active_pane.cmp(&side) {
+            std::cmp::Ordering::Equal => {
+                heir.map_or(0, |pane| if pane > side { pane - 1 } else { pane })
+            }
+            std::cmp::Ordering::Greater => tab.active_pane - 1,
+            std::cmp::Ordering::Less => tab.active_pane,
+        };
         // Dropping the pane stops its directory service, watchers and searches.
         let closed = tab.panes.remove(side);
-        tab.active_pane = 0;
+        // `None` means the pane had no place in its own layout, which leaves what the panes are
+        // placed in to this fallback: never silent, it is the state that draws a blank pane.
+        tab.layout = rebuilt.unwrap_or_else(|| {
+            log::warn!(
+                "close pane: pane {side} was not in tab {tab_ix}'s layout ({order:?}), {} panes left",
+                tab.panes.len()
+            );
+            panes::PaneLayout::single()
+        });
+        tab.active_pane = active.min(tab.panes.len().saturating_sub(1));
         tab.synced = false;
         tab.merged = None;
         if tab.compare.take().is_some() {
-            for pane in [&tab.panes[0], &closed] {
+            for pane in &tab.panes {
                 pane.view.update(cx, |e, cx| e.set_compare(None, cx));
             }
+            closed.view.update(cx, |e, cx| e.set_compare(None, cx));
         }
         drop(closed);
         self.active = tab_ix;
@@ -941,32 +981,18 @@ impl Workspace {
     /// [`Explorer::keeps_folder`](crate::explorer::Explorer::keeps_folder)).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {
         self.active_keeps_folder(cx)
-            && (self.active_shows_page()
-                || self
-                    .active_view()
-                    .read(cx)
-                    .display_path()
-                    .is_none_or(|here| !crate::explorer::same_folder(here, path)))
-    }
-
-    /// Whether a place (a page such as Home or the Recycle Bin) opens in a tab of its own: asked
-    /// for, or because the active tab is pinned. Every page opener goes through this, so a
-    /// pinned tab is never navigated away by a new entry point (#1558).
-    pub(super) fn needs_own_tab(&self, asked: bool, cx: &App) -> bool {
-        asked || self.active_keeps_folder(cx)
-    }
-
-    /// The active side shows a page (Home, the Recycle Bin, Settings...) over its folder.
-    fn active_shows_page(&self) -> bool {
-        self.page_icon(self.active_view().entity_id()).is_some()
+            && self
+                .active_view()
+                .read(cx)
+                .display_path()
+                .is_none_or(|here| !crate::explorer::same_folder(here, path))
     }
 
     /// The active side of the active tab keeps its folder (a pinned tab): any other place,
-    /// Home too (#1558), opens in a new tab. A pinned tab that shows a page keeps the page the
-    /// same way, whether or not a folder is under it.
+    /// Home too (#1558), opens in a new tab.
     pub(super) fn active_keeps_folder(&self, cx: &App) -> bool {
         let view = self.active_view().read(cx);
-        let released = view.locked && !view.keeps_folder() && !self.active_shows_page();
+        let released = view.locked && !view.keeps_folder();
         let tab = &self.tabs[self.active];
         tab.keeps(tab.active_pane) && !released
     }

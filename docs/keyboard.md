@@ -156,8 +156,9 @@ screen reader announces the row under it.
 ## Toolbar
 
 The toolbar is the row of buttons beside the path bar (Up, New folder, Sort, the views, Preview
-pane, Split and the selection's actions). Press F6 until it is reached; it is one stop, and the
-keyboard starts on its first button, which a screen reader announces.
+pane, Split, Split left and right, Split top and bottom, and the selection's actions). Press F6
+until it is reached; it is one stop, and the keyboard starts on its first button, which a screen
+reader announces.
 
 | Keys | Action |
 | --- | --- |
@@ -218,14 +219,15 @@ the keyboard on its first button: Retry, or Sign in.
 | --- | --- |
 | Ctrl+T | Go to folder: a box with recent places, known locations and open tabs; Enter opens the choice in a new tab (or switches to the tab that already has it) |
 | Ctrl+N | New window |
-| Ctrl+W or Ctrl+F4 | Close the tab (in split view, the active side) |
+| Ctrl+W or Ctrl+F4 | Close the tab (in a split tab, the pane in use) |
 | Ctrl+Shift+T | Reopen the closed tab |
 | Ctrl+Tab or Ctrl+Page Down | Next tab |
 | Ctrl+Shift+Tab or Ctrl+Page Up | Previous tab |
 | Ctrl+1 … Ctrl+8 | Tab 1 to 8 |
 | Ctrl+9 | Last tab |
 
-"New tab", "Workspaces" and "Welcome page" have no key by default; use the command palette.
+"New tab", "Workspaces", "Welcome page", "Split pane left and right" and "Split pane top and
+bottom" have no key by default; use the command palette, or the pane bar's split buttons.
 
 ## Path bar
 

@@ -90,7 +90,7 @@ impl Workspace {
         if let Some(tab) = self
             .tabs
             .get_mut(tab_ix)
-            .filter(|t| t.is_split() && !t.pinned)
+            .filter(|t| t.is_pair() && !t.pinned)
         {
             tab.synced = !tab.synced;
             // Start from where both panes are now.
@@ -136,13 +136,13 @@ impl Workspace {
             }
             cx.notify();
         }
-        if !tab.synced || tab.pinned || !tab.is_split() || pane_ix != tab.active_pane {
+        if !tab.synced || tab.pinned || !tab.is_pair() || pane_ix != tab.active_pane {
             return;
         }
         let Some(step) = old.and_then(|old| path_move(&old, path)) else {
             return;
         };
-        let other = tab.panes[1 - pane_ix.min(1)].view.clone();
+        let other = tab.panes[1 - pane_ix].view.clone();
         let Some(base) = other.read(cx).current_path().map(Path::to_path_buf) else {
             return;
         };
@@ -175,7 +175,7 @@ impl Workspace {
     // --- Compare folders ---
 
     pub(super) fn toggle_compare(&mut self, tab_ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(tab_ix).filter(|t| t.is_split()) else {
+        let Some(tab) = self.tabs.get_mut(tab_ix).filter(|t| t.is_pair()) else {
             return;
         };
         tab.compare = match tab.compare.take() {
@@ -206,7 +206,7 @@ impl Workspace {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        if tab.compare.is_none() || !tab.is_split() {
+        if tab.compare.is_none() || !tab.is_pair() {
             return;
         }
         let listing = |ix: usize| {
@@ -466,15 +466,8 @@ impl Workspace {
         let first = saved.panes.first()?.clone();
         let at = self.tabs.len();
         let ix = self.insert_tab(first, at, false, window, cx);
-        if let Some(second) = saved.panes.get(1) {
-            self.split(ix, second.clone(), window, cx);
-        }
+        self.restore_saved_panes(ix, saved, window, cx);
         let tab = self.tabs.get_mut(ix)?;
-        if tab.is_split() {
-            tab.active_pane = saved.active_pane.min(1);
-            tab.ratio = saved.ratio.clamp(0.2, 0.8);
-            tab.synced = saved.synced;
-        }
         tab.pinned = saved.pinned;
         tab.name = saved.name.clone().filter(|_| saved.pinned);
         // The folders that were expanded in each side's list open again once it is listed (#760).
@@ -679,8 +672,8 @@ impl WorkspacesPanel {
         });
         let focus = name.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        let events = cx.subscribe_in(&name, window, |this, _, event, window, cx| match event {
-            InputEvent::Confirm => this.save(window, cx),
+        let events = cx.subscribe_in(&name, window, |this, _, event, _, cx| match event {
+            InputEvent::Confirm => this.save(cx),
             InputEvent::Cancel => this.close(cx),
             InputEvent::Changed => {
                 this.error = None;
@@ -710,17 +703,7 @@ impl WorkspacesPanel {
         }
     }
 
-    /// The panel's one "go" button and Enter in the name box: while a row is being renamed they
-    /// finish that rename, not save the open tabs under the name box's text (#2051).
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.renaming.is_some() {
-            self.finish_rename(window, cx);
-            return;
-        }
-        self.save_tabs(cx);
-    }
-
-    fn save_tabs(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).committed_text();
         let (tabs, active) = (self.tabs.clone(), self.active);
         let result = WorkspaceStore::global(cx).update(cx, |store, cx| {
@@ -969,9 +952,7 @@ impl Render for WorkspacesPanel {
                         // Beside the name box, at its height.
                         crate::components::Button::new(
                             "workspaces-save",
-                            if self.renaming.is_some() {
-                                t!("workspaces.rename").into_owned()
-                            } else if replaces {
+                            if replaces {
                                 t!("workspaces.replace").into_owned()
                             } else {
                                 t!("workspaces.save").into_owned()
@@ -980,9 +961,7 @@ impl Render for WorkspacesPanel {
                         .variant(crate::components::ButtonVariant::Primary)
                         .size(crate::components::ButtonSize::Regular)
                         .key_stop()
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
                     ),
             )
             // Read out as it appears: a screen reader hears why the name was refused.

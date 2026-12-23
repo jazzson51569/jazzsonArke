@@ -142,14 +142,6 @@ pub fn leaf_name(path: &Path) -> Option<String> {
     }
 }
 
-/// Whether `path` is a saved search (`*.search-ms`): a query the shell runs, which has no folder
-/// to list. Whatever opens one, a double click or a typed path or a window to take over, hands it to
-/// the shell instead of listing it.
-pub fn is_saved_search(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("search-ms"))
-}
-
 /// Whether `path` is written with a separator at its end: `C:\docs\pack.zip\` asks for the archive
 /// as a folder, where `C:\docs\pack.zip` is the file. Comparing paths doesn't tell the two apart.
 pub fn ends_with_separator(path: &Path) -> bool {
@@ -452,21 +444,6 @@ pub fn key(path: &Path) -> String {
         Site::Archive(place) => place.key(),
         Site::Unknown => path.to_string_lossy().into_owned(),
     }
-}
-
-/// The [`key`] of `name` (a name, or names joined by the separator) in the folder on the disk
-/// keyed `folder`: the key of the joined path, without building the path first. For callers that
-/// key many items of one folder.
-#[must_use]
-pub fn child_key(folder: &str, name: &str) -> String {
-    let name = local_key(name);
-    let mut key = String::with_capacity(folder.len() + 1 + name.len());
-    key.push_str(folder);
-    if !key.ends_with(SEP) {
-        key.push(SEP);
-    }
-    key.push_str(&name);
-    key
 }
 
 #[cfg(windows)]
@@ -1153,24 +1130,6 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(key(Path::new(path)), want, "{path:?}");
-        }
-    }
-
-    /// A child's key is the key of the joined path, below a drive root too.
-    #[test]
-    #[cfg(windows)]
-    fn a_child_key_is_the_joined_paths() {
-        for (folder, name) in [
-            (r"C:\Users", "Me"),
-            (r"C:\", "Users"),
-            (r"\\?\D:\Data", r"Photos\2024"),
-        ] {
-            let joined = Path::new(folder).join(name);
-            assert_eq!(
-                child_key(&key(Path::new(folder)), name),
-                key(&joined),
-                "{joined:?}"
-            );
         }
     }
 

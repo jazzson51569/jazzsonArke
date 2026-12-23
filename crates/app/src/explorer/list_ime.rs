@@ -88,10 +88,7 @@ impl Explorer {
     /// Not while searching or filtering (the keys go to the search box) nor under a dialog over
     /// the list; there the input method stays off in the list, as before.
     fn takes_composed_text(&self) -> bool {
-        self.model.is_some()
-            && !self.search.mode
-            && !self.is_filtering()
-            && !self.confirm_dialog.is_open()
+        self.model.is_some() && !self.search.mode && !self.confirm_dialog.is_open()
     }
 
     /// A probe in the cursor item that notes where it is drawn, for the composition box and the
@@ -231,7 +228,7 @@ impl EntityInputHandler for Explorer {
         // text, after the key message: whether that message was the keyboard repeating a held key
         // is what the window knows (`last_key_down_repeated`).
         let repeated = window.last_key_down_repeated();
-        if text == " " && !self.typeahead.is_typing(std::time::Instant::now()) {
+        if text == " " && !self.is_filtering() {
             if self.list_ime.forwarding_space.get() {
                 return;
             }
@@ -255,7 +252,7 @@ impl EntityInputHandler for Explorer {
             });
             return;
         }
-        self.type_ahead(text, repeated, cx);
+        self.filter_typed(text, cx);
     }
 
     /// Text being composed: shown, and nothing is selected until it is committed.

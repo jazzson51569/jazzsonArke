@@ -170,7 +170,8 @@ impl Explorer {
     ) -> AnyElement {
         use std::sync::atomic::Ordering;
         let done = progress.done.load(Ordering::Relaxed);
-        let work = progress.work();
+        let total = progress.work_total.load(Ordering::Relaxed);
+        let so_far = progress.work_done.load(Ordering::Relaxed);
         let cancelling = progress.cancel.load(Ordering::Relaxed);
         let op = t!(verb);
         // If the operation center has this job, use its text (percent, speed, time left) and
@@ -225,8 +226,8 @@ impl Explorer {
             )
             .into_owned()
         };
-        let bar = if work.total > 0 && done > 0 {
-            Progress::Fraction(work.done_clamped() as f32 / work.total as f32)
+        let bar = if total > 0 && done > 0 {
+            Progress::Fraction(so_far.min(total) as f32 / total as f32)
         } else {
             Progress::Indeterminate
         };

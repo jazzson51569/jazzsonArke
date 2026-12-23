@@ -264,6 +264,7 @@ fn the_name_is_saved_and_loaded(cx: &mut TestAppContext) {
         panes: vec![p(path)],
         active_pane: 0,
         ratio: 0.5,
+        layout: None,
         pinned,
         name: name.map(str::to_owned),
         synced: false,

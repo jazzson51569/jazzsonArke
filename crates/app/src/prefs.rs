@@ -32,8 +32,6 @@ static POINT_TO_SELECT: AtomicBool = AtomicBool::new(true);
 static WIDTHS: [AtomicU32; Col::ALL.len()] = [const { AtomicU32::new(0) }; Col::ALL.len()];
 /// Dragged preview pane width (px, 0 = automatic).
 static PREVIEW_W: AtomicU32 = AtomicU32::new(0);
-/// The room the preview pane had when it was dragged to [`PREVIEW_W`] (0: not known).
-static PREVIEW_ROOM: AtomicU32 = AtomicU32::new(0);
 /// Dragged share of the preview pane's height for its content (thousandths, 0 = automatic).
 static PREVIEW_SPLIT: AtomicU32 = AtomicU32::new(0);
 /// The preview pane's details are folded away, so the preview takes their room (#180).
@@ -457,30 +455,6 @@ pub(crate) fn set_preview_width(width: Option<Pixels>, cx: &mut App) {
     }
 }
 
-/// The room (the pane's width) the preview was dragged in, with its width kept as a share of it
-/// (`None`: automatic, or saved without it).
-pub(crate) fn preview_room() -> Option<Pixels> {
-    match PREVIEW_ROOM.load(Ordering::Relaxed) {
-        0 => None,
-        w => Some(px(w as f32)),
-    }
-}
-
-/// Sets the room the preview width was dragged in, together with [`set_preview_width`].
-pub(crate) fn set_preview_room(room: Option<Pixels>, cx: &mut App) {
-    let value = room.map_or(0, |w| f32::from(w).round().max(1.) as u32);
-    if PREVIEW_ROOM.swap(value, Ordering::Relaxed) != value {
-        note_change(cx);
-    }
-}
-
-/// Current room of the dragged preview width for saving (`None` if not known).
-pub(crate) fn stored_preview_room() -> Option<u16> {
-    u16::try_from(PREVIEW_ROOM.load(Ordering::Relaxed))
-        .ok()
-        .filter(|&w| w != 0)
-}
-
 /// Smallest and largest share (thousandths) of the preview pane's height the content may take
 /// when dragged: the name and details below keep room, and the content stays big enough to drag
 /// back.
@@ -638,6 +612,9 @@ pub(crate) fn reordered(
     moved: Col,
     target: Col,
 ) -> [Col; Col::MOVABLE.len()] {
+    let Some(from) = order.iter().position(|c| *c == moved) else {
+        return order;
+    };
     let to = if target == Col::Name {
         0
     } else {
@@ -646,23 +623,9 @@ pub(crate) fn reordered(
             None => return order,
         }
     };
-    placed(order, moved, to)
-}
-
-/// `order` with `moved` at place `to` (from 0, the last place past the end), the others keeping
-/// theirs: what every move of a column comes to, the header's drag ([`reordered`]) and the
-/// labels' in Settings, by mouse or by key (#2229).
-pub(crate) fn placed(
-    order: [Col; Col::MOVABLE.len()],
-    moved: Col,
-    to: usize,
-) -> [Col; Col::MOVABLE.len()] {
-    let Some(from) = order.iter().position(|c| *c == moved) else {
-        return order;
-    };
     let mut list = order.to_vec();
     let col = list.remove(from);
-    list.insert(to.min(list.len()), col);
+    list.insert(to, col);
     let mut out = order;
     out.copy_from_slice(&list);
     out
@@ -700,8 +663,6 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
     }
     let preview = settings.preview_width.map_or(0, u32::from);
     changed |= PREVIEW_W.swap(preview, Ordering::Relaxed) != preview;
-    let room = settings.preview_room.map_or(0, u32::from);
-    changed |= PREVIEW_ROOM.swap(room, Ordering::Relaxed) != room;
     // Clamped like a drag: a hand-edited value can't hide the name and details or the content.
     let split = settings.preview_split.map_or(0, |v| {
         u32::from(v).clamp(PREVIEW_SPLIT_RANGE.0, PREVIEW_SPLIT_RANGE.1)
@@ -842,19 +803,5 @@ mod tests {
         let first = reordered(start, Col::LinkTarget, Col::Name);
         assert_eq!(first[0], Col::LinkTarget);
         assert_eq!(reordered(start, Col::Type, Col::Type), start);
-    }
-
-    /// A column put at a place takes it, the others keep their order; past the end is the last
-    /// place (#2229).
-    #[test]
-    fn a_column_is_placed() {
-        let start = Col::MOVABLE;
-        let first = placed(start, Col::Size, 0);
-        assert_eq!(&first[..3], &[Col::Size, Col::Modified, Col::Created]);
-        let second = placed(start, Col::Modified, 1);
-        assert_eq!(&second[..3], &[Col::Created, Col::Modified, Col::Type]);
-        let last = placed(start, Col::Modified, start.len() + 4);
-        assert_eq!(last[start.len() - 1], Col::Modified);
-        assert_eq!(placed(start, Col::Type, 2), start, "where it is");
     }
 }

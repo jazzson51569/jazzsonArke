@@ -3,8 +3,7 @@
 //! [`A11yDebug`] retains the last [`TreeUpdate`] sent to the platform adapter so
 //! it can be serialized on demand (see
 //! [`crate::Window::debug_a11y_tree_json`]). In `cfg(debug_assertions)` builds,
-//! we capture extra info. Arke: only while turned on
-//! ([`crate::Window::set_a11y_debug_tree`]).
+//! we capture extra info.
 
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::FxHashMap;
@@ -56,10 +55,6 @@ pub(crate) struct NodeCreator {
 
 #[derive(Default)]
 pub(crate) struct A11yDebug {
-    /// Arke: whether frames are captured at all ([`crate::Window::set_a11y_debug_tree`]). A
-    /// capture clones the whole tree and formats the time, every frame an assistive technology
-    /// (or any UI Automation client) is connected, so it is off unless someone will read it.
-    enabled: bool,
     last_tree_update: Option<TreeUpdate>,
     last_gpui_focus: Option<NodeId>,
     last_active_descendant: Option<NodeId>,
@@ -73,19 +68,6 @@ pub(crate) struct A11yDebug {
 }
 
 impl A11yDebug {
-    /// Arke: turns capturing on or off; off drops what was captured.
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-        if !enabled {
-            self.last_tree_update = None;
-            self.last_gpui_focus = None;
-            self.last_active_descendant = None;
-            self.last_frame = None;
-            #[cfg(debug_assertions)]
-            self.last_node_info.clear();
-        }
-    }
-
     pub(crate) fn capture(
         &mut self,
         update: &TreeUpdate,
@@ -94,9 +76,6 @@ impl A11yDebug {
         window_title: Option<&SharedString>,
         frame: FrameDebugInfo,
     ) {
-        if !self.enabled {
-            return;
-        }
         self.last_tree_update = Some(update.clone());
         self.last_gpui_focus = gpui_focus;
         self.last_active_descendant = active_descendant;
@@ -114,9 +93,7 @@ impl A11yDebug {
 
     #[cfg(debug_assertions)]
     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
-        if self.enabled {
-            self.last_node_info = node_info.clone();
-        }
+        self.last_node_info = node_info.clone();
     }
 
     /// Serialize the last tree update to a readable JSON string. Node ids are

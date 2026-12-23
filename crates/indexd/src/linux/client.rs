@@ -16,7 +16,7 @@ use std::time::Duration;
 use arke_core::journal::{Cursor, Journal, JournalCallback, JournalEvent};
 
 use super::privacy;
-use crate::proto::{self, Reply, Request, SOCKET_PATH};
+use crate::proto::{self, Reply, Request, SOCKET_PATH, VERSION};
 
 /// The longest wait for the service to take a request or answer one, a disk's position included
 /// (following a disk the first time mounts and marks it).
@@ -83,18 +83,8 @@ impl ServiceJournal {
         }
     }
 
-    /// Connects and agrees on the protocol version ([`proto::answer`]); a service of version 1
-    /// hangs up on the newer Hello without a word, and is asked again with the one it knows.
+    /// Connects and checks the protocol version.
     fn session(&self) -> io::Result<UnixStream> {
-        match self.hello_on(false) {
-            Ok(stream) => Ok(stream),
-            Err(err) if err.kind() != io::ErrorKind::PermissionDenied => self.hello_on(true),
-            Err(err) => Err(err),
-        }
-    }
-
-    /// Connects and sends the Hello (of version 1 when `legacy`).
-    fn hello_on(&self, legacy: bool) -> io::Result<UnixStream> {
         let mut stream = UnixStream::connect(&self.socket)?;
         let server = privacy::peer(&stream)?;
         // SAFETY: no arguments.
@@ -107,13 +97,11 @@ impl ServiceJournal {
         }
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
-        let hello = proto::hello(legacy, proto::CAPS);
-        send(&mut stream, &hello)?;
-        let reply = receive(&mut stream)?;
-        match proto::agreed(&hello, &reply) {
-            Some(_) => Ok(stream),
-            None => Err(io::Error::other(format!(
-                "index service version mismatch: {reply:?}"
+        send(&mut stream, &Request::Hello { version: VERSION })?;
+        match receive(&mut stream)? {
+            Reply::Hello { version } if version == VERSION => Ok(stream),
+            other => Err(io::Error::other(format!(
+                "index service version mismatch: {other:?}"
             ))),
         }
     }

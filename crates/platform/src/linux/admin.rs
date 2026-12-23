@@ -219,12 +219,11 @@ pub struct Progress {
 impl Progress {
     /// What `progress` says now.
     pub fn of(progress: &OpProgress) -> Self {
-        let work = progress.work();
         Self {
             done: progress.done.load(Ordering::Relaxed),
-            work_done: work.done,
-            work_total: work.total,
-            in_bytes: work.in_bytes,
+            work_done: progress.work_done.load(Ordering::Relaxed),
+            work_total: progress.work_total.load(Ordering::Relaxed),
+            in_bytes: progress.work_in_bytes.load(Ordering::Relaxed),
             bytes: progress.bytes.load(Ordering::Relaxed),
             bytes_total: progress.bytes_total.load(Ordering::Relaxed),
         }
@@ -233,11 +232,13 @@ impl Progress {
     /// Puts it in `progress`, which Arke draws.
     pub fn store(&self, progress: &OpProgress) {
         progress.done.store(self.done, Ordering::Relaxed);
-        progress.set_work(crate::types::Work {
-            done: self.work_done,
-            total: self.work_total,
-            in_bytes: self.in_bytes,
-        });
+        progress.work_done.store(self.work_done, Ordering::Relaxed);
+        progress
+            .work_total
+            .store(self.work_total, Ordering::Relaxed);
+        progress
+            .work_in_bytes
+            .store(self.in_bytes, Ordering::Relaxed);
         progress.bytes.store(self.bytes, Ordering::Relaxed);
         progress
             .bytes_total
@@ -346,12 +347,11 @@ impl Outcome {
 }
 
 /// Every [`FailReason`], for [`reason_of`]; in step with [`reason_name`]'s match.
-const REASONS: [FailReason; 18] = [
+const REASONS: [FailReason; 17] = [
     FailReason::InUse,
     FailReason::AccessDenied,
     FailReason::ReadOnly,
     FailReason::PathTooLong,
-    FailReason::NameTooLong,
     FailReason::NoRecycleBin,
     FailReason::TooBigForBin,
     FailReason::BadName,
@@ -373,7 +373,6 @@ const fn reason_name(reason: FailReason) -> &'static str {
         FailReason::AccessDenied => "access_denied",
         FailReason::ReadOnly => "read_only",
         FailReason::PathTooLong => "path_too_long",
-        FailReason::NameTooLong => "name_too_long",
         FailReason::NoRecycleBin => "no_recycle_bin",
         FailReason::TooBigForBin => "too_big_for_bin",
         FailReason::BadName => "bad_name",

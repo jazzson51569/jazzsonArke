@@ -61,6 +61,8 @@ pub(super) struct SelectionParts {
     pub(super) labels: f32,
     /// "⋯".
     pub(super) more: f32,
+    /// The folder's new folder button, drawn after them and never folded (zero: not drawn).
+    pub(super) fixed: f32,
     /// The gap between the row's pieces.
     pub(super) gap: f32,
 }
@@ -99,8 +101,10 @@ impl SelectionLayout {
 impl SelectionParts {
     /// How wide `layout` is drawn.
     pub(super) fn width(&self, layout: &SelectionLayout) -> f32 {
+        // The new folder button, and the gap before it while anything else is drawn.
+        let fixed = self.fixed + if self.fixed > 0. { self.gap } else { 0. };
         if layout.folded() {
-            return self.more;
+            return self.more + fixed;
         }
         let shown = &self.buttons[layout.hidden.min(self.buttons.len())..];
         let labels = if layout.labels { self.labels } else { 0. };
@@ -109,7 +113,7 @@ impl SelectionParts {
         let pieces = shown.len() + usize::from(layout.more());
         let buttons: f32 = shown.iter().sum();
         let gaps = self.gap * pieces.saturating_sub(1) as f32;
-        buttons + labels + more + gaps
+        buttons + labels + more + fixed + gaps
     }
 
     /// The selection's layouts from the roomiest to the narrowest, each one step shorter than the
@@ -369,6 +373,7 @@ mod tests {
             buttons: vec![28.; 5],
             labels: 0.,
             more: 26.,
+            fixed: 0.,
             gap: 4.,
         }
     }
@@ -432,6 +437,26 @@ mod tests {
         assert_eq!(at(0.), squeezed);
     }
 
+    /// The folder's new folder button never folds: whatever the selection does, its room stays,
+    /// and the narrowest row is "⋯" and it.
+    #[test]
+    fn the_new_folder_button_never_folds() {
+        let parts = SelectionParts {
+            fixed: 32.,
+            ..measured()
+        };
+        // The selection's five buttons and the folder's own, a gap apart.
+        assert!((parts.width(&layout(0).0) - 192.).abs() < 0.01);
+        let at = |room: f32| selection_at(room, SHARE, &parts).0;
+        assert_eq!(at(684.), layout(0).0);
+        assert_eq!(at(683.), layout(1).0);
+        // All five in "⋯", the button still drawn: "⋯", a gap and it.
+        let folded = layout(5).0;
+        assert!(folded.folded());
+        assert!((parts.width(&folded) - 62.).abs() < 0.01);
+        assert_eq!(at(554.), folded);
+    }
+
     /// #528: 0.10.1 folded every button anywhere between "● 1 ⋯" and everything fitting. Now
     /// most of the range keeps buttons, and with the summary out of the row more of them.
     #[test]
@@ -470,6 +495,7 @@ mod tests {
             buttons: vec![34., 47., 28.],
             labels: 120.,
             more: 26.,
+            fixed: 0.,
             gap: 4.,
         };
         let at = |room: f32| selection_at(room, 200., &parts).0;
@@ -687,7 +713,13 @@ mod tests {
             more in 20_f32..32.,
             gap in 0_f32..8.,
         ) -> SelectionParts {
-            SelectionParts { buttons, labels, more, gap }
+            SelectionParts {
+                buttons,
+                labels,
+                more,
+                fixed: 0.,
+                gap,
+            }
         }
     }
 

@@ -521,36 +521,6 @@ fn drag_preview_edge(cx: &mut VisualTestContext, dx: Pixels) {
     cx.run_until_parked();
 }
 
-/// #2210: columns that fit leave nothing to scroll sideways at any interface scale or density,
-/// so the bar along the bottom stays away.
-#[gpui::test]
-fn columns_that_fit_dont_scroll_at_any_scale(cx: &mut TestAppContext) {
-    use crate::settings::Density;
-    let fs = FakeFs::new();
-    fs.insert_dir(r"C:\p", vec![file("a.txt", 1), file("b.txt", 2)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\p");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\p"));
-    for density in [Density::Compact, Density::Standard] {
-        for scale in [80, 90, 100, 110, 125, 150] {
-            change_settings(cx, |st| {
-                st.density = density;
-                st.ui_scale = scale;
-            });
-            for width in [1728., 1601., 1600.] {
-                cx.simulate_resize(gpui::size(px(width), px(900.)));
-                cx.run_until_parked();
-                let max = view.update(cx, |v, _| v.list_scroll_max_for_test().x);
-                assert!(
-                    max < px(0.5),
-                    "{density:?} at {scale}%, {width} px: {max:?}"
-                );
-            }
-        }
-    }
-    change_settings(cx, |st| st.ui_scale = 100);
-}
-
 /// A reported layout: a 1600 px window with the sidebar, the preview pane dragged to 336 px,
 /// Date created on and some columns sized by hand. The columns fit beside the preview pane
 /// (Name gives way, the hand-sized columns keep their widths), also after widening the pane or a
@@ -615,42 +585,20 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
     assert_eq!(saved_width(cx, Col::Size), Some(115));
     assert_eq!(columns(&view, cx)[0].2, crate::theme::col_name());
 
-    // Wider still: a width dragged to is kept and the columns scroll under it (#1684), Name at
-    // its minimum and the others as sized.
+    // Wider still: the preview pane stops where the columns would no longer fit (#1006), so
+    // Name stays at its minimum and the list doesn't scroll.
     drag_preview_edge(cx, px(-150.));
     assert_eq!(columns(&view, cx)[0].2, crate::theme::col_name());
     assert_eq!(hand_sized(cx), widths);
-    assert!(
-        scroll_max(cx) > px(0.5),
-        "the columns scroll beside the wider preview"
-    );
-    // A narrower window: the width dragged to is kept as a share of the room it was dragged in,
-    // so the preview shrinks with the window, the list never below its bare minimum (#1684).
+    assert!(scroll_max(cx) < px(0.5), "the preview gave way: no scroll");
+    // A narrower window: the preview narrows to its minimum before the list shrinks.
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
     cx.run_until_parked();
-    let (shown, fit) = view.update(cx, |v, _| v.fit_for_test());
-    assert!(shown);
-    assert!(fit > 0. && fit < 586., "shrunk with the window: {fit}");
-    let (list, bare) = view.update(cx, |v, _| {
-        (v.list_bounds_for_test().size.width, v.bare_list_width())
-    });
-    assert!(list >= bare - px(1.), "{list:?} keeps {bare:?}");
-    // A window too narrow for the preview and the bare list: the preview is not drawn, and still
-    // switched on.
-    cx.simulate_resize(gpui::size(px(500.), px(900.)));
-    cx.run_until_parked();
-    assert!(!view.update(cx, |v, _| v.fit_for_test()).0, "hidden");
-    assert!(
-        cx.update(|_, cx| crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .preview_pane),
-        "still on"
+    assert_eq!(
+        view.update(cx, |v, _| v.fit_for_test()),
+        (true, f32::from(crate::theme::scaled_px(220.)))
     );
-    // Back in the window it was dragged in: exactly the width dragged.
-    cx.simulate_resize(gpui::size(px(1600.), px(900.)));
-    cx.run_until_parked();
-    assert_eq!(view.update(cx, |v, _| v.fit_for_test()), (true, 586.));
+    assert!(scroll_max(cx) > px(0.), "too wide for the list: it scrolls");
     let list = view.update(cx, |v, _| v.list_bounds_for_test());
     cx.simulate_event(gpui::ScrollEvent {
         position: list.origin + point(px(80.), px(40.)),

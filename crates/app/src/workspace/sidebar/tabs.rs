@@ -23,9 +23,6 @@ use crate::workspace::{DraggedTab, TooltipBelowExt as _, Workspace};
 const STACK_EDGES: Pixels = px(8.);
 /// The strip under the stacked tabs with the arrow that lists them all.
 const STACK_ARROW: Pixels = px(16.);
-/// How many tabs the list keeps room for when the tabs lead the sidebar and the line under them
-/// wasn't dragged.
-const TABS_LEAD_ROWS: usize = 5;
 
 impl Sidebar {
     /// The active tab is scrolled into view in the vertical tab list each time it changes (opened,
@@ -270,19 +267,6 @@ impl Sidebar {
     }
 }
 
-/// Moves the tabs to `layout`, the one place a click on a tab layout button or menu item goes
-/// through. Nothing else writes the layout while the window runs (splitting a tab, resizing the
-/// window and folding the strip's buttons only draw differently), so the log line says which
-/// control changed it when a report says the tabs moved on their own (#2105).
-pub(in crate::workspace) fn set_tab_layout(
-    layout: crate::settings::TabLayout,
-    from: &str,
-    cx: &mut App,
-) {
-    log::info!("tabs moved to {layout:?} from {from}");
-    SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.tab_layout = layout, cx));
-}
-
 /// Toggles tabs between the sidebar and the top. `horizontal` is the current layout.
 pub(in crate::workspace) fn tab_layout_button(horizontal: bool) -> Stateful<Div> {
     use crate::settings::TabLayout;
@@ -304,16 +288,13 @@ pub(in crate::workspace) fn tab_layout_button(horizontal: bool) -> Stateful<Div>
     .size(IconButtonSize::Compact)
     .icon_color(theme::text_subtle())
     .into_div()
-    // Apart from the Workspaces button beside it (two overlapping windows, which reads as a
-    // split view): a click a little off it moved the tabs instead of opening the workspaces.
-    .ml(theme::s_6())
     .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         let layout = if horizontal {
             TabLayout::Vertical
         } else {
             TabLayout::Horizontal
         };
-        set_tab_layout(layout, "the tab layout button", cx);
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.tab_layout = layout, cx));
     })
     .tooltip_below(tip)
 }
@@ -329,14 +310,6 @@ impl Workspace {
             1 => theme::h_row_side() + theme::s_2(),
             _ => Self::tab_stack_height(),
         }
-    }
-
-    /// Height the tab list keeps with the tabs first in the sidebar and its line not dragged: up
-    /// to [`TABS_LEAD_ROWS`] tabs, so the sections below them don't squeeze the list to three
-    /// rows (#1866).
-    pub(super) fn tab_lead_min_height(tabs: usize) -> Pixels {
-        let rows = (theme::h_row_side() + theme::s_2()) * tabs.min(TABS_LEAD_ROWS) as f32;
-        Self::tab_list_min_height(tabs).max(rows)
     }
 
     /// The tab stack's height: the card, the edges under it and the strip with the arrow.

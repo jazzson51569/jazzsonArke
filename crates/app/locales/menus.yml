@@ -232,21 +232,69 @@ ctx.split_on:
   pl: Podziel na dwa okienka
   uk: Розділити на дві панелі
 ctx.split_off:
-  en: "Back to one pane"
-  zh-TW: "取消分割"
-  zh-CN: "取消拆分"
-  de: Zurück zu einem Bereich
-  es: Volver a un panel
-  pt-BR: Voltar a um painel
-  ja: 1 つのペインに戻す
-  ru: "Вернуться к одной панели"
-  fr: "Revenir à un seul volet"
-  ko: "창 1개로 되돌리기"
-  th: "กลับเป็นบานหน้าต่างเดียว"
-  vi: Quay lại một ngăn
-  it: Torna a un solo riquadro
-  pl: Wróć do jednego okienka
-  uk: Повернутися до однієї панелі
+  en: "Close this pane"
+  zh-TW: "關閉此窗格"
+  zh-CN: "关闭此窗格"
+  de: Diesen Bereich schließen
+  es: Cerrar este panel
+  pt-BR: Fechar este painel
+  ja: このペインを閉じる
+  ru: "Закрыть эту панель"
+  fr: "Fermer ce volet"
+  ko: "이 창 닫기"
+  th: "ปิดบานหน้าต่างนี้"
+  vi: Đóng ngăn này
+  it: Chiudi questo riquadro
+  pl: Zamknij to okienko
+  uk: Закрити цю панель
+ctx.split_below:
+  en: "Split top and bottom"
+  zh-TW: "上下分割"
+  zh-CN: "上下拆分"
+  de: Oben und unten teilen
+  es: Dividir arriba y abajo
+  pt-BR: Dividir em cima e embaixo
+  ja: 上下に分割
+  ru: "Разделить сверху и снизу"
+  fr: "Diviser en haut et en bas"
+  ko: "위아래로 나누기"
+  th: "แยกบนล่าง"
+  vi: Chia trên và dưới
+  it: Dividi sopra e sotto
+  pl: Podziel góra i dół
+  uk: Розділити зверху та знизу
+ctx.split_full:
+  en: "All 8 panes are open"
+  zh-TW: "已開滿 8 個窗格"
+  zh-CN: "已开满 8 个窗格"
+  de: Alle 8 Bereiche sind offen
+  es: Los 8 paneles están abiertos
+  pt-BR: Os 8 painéis estão abertos
+  ja: 8 つのペインがすべて開いています
+  ru: "Открыты все 8 панелей"
+  fr: "Les 8 volets sont ouverts"
+  ko: "창 8개가 모두 열려 있습니다"
+  th: "เปิดบานหน้าต่างครบ 8 แล้ว"
+  vi: Đã mở đủ 8 ngăn
+  it: Tutti gli 8 riquadri sono aperti
+  pl: Wszystkie 8 okienek jest otwartych
+  uk: "Відкрито всі 8 панелей"
+ctx.split_no_room:
+  en: "No room to split this pane"
+  zh-TW: "空間不足，無法分割此窗格"
+  zh-CN: "空间不足，无法拆分此窗格"
+  de: Kein Platz, diesen Bereich zu teilen
+  es: No hay espacio para dividir este panel
+  pt-BR: Sem espaço para dividir este painel
+  ja: このペインを分割する余白がありません
+  ru: "Не хватает места, чтобы разделить эту панель"
+  fr: "Pas de place pour diviser ce volet"
+  ko: "이 창을 나눌 공간이 부족합니다"
+  th: "ไม่มีพื้นที่พอจะแยกบานหน้าต่างนี้"
+  vi: Không đủ chỗ để chia ngăn này
+  it: Spazio insufficiente per dividere questo riquadro
+  pl: Brak miejsca na podział tego okienka
+  uk: "Недостатньо місця, щоб розділити цю панель"
 menu.set_background:
   en: Set as Arke background
   zh-TW: "設為 Arke 背景"
@@ -681,22 +729,6 @@ menu.paste:
   it: Incolla
   pl: Wklej
   uk: Вставити
-menu.paste_into:
-  en: Paste into folder
-  zh-TW: 貼到資料夾
-  zh-CN: 粘贴到文件夹
-  de: In Ordner einfügen
-  es: Pegar en la carpeta
-  pt-BR: Colar na pasta
-  ja: フォルダーに貼り付け
-  ru: "Вставить в папку"
-  fr: "Coller dans le dossier"
-  ko: "폴더에 붙여넣기"
-  th: "วางลงในโฟลเดอร์"
-  vi: Dán vào thư mục
-  it: Incolla nella cartella
-  pl: Wklej do folderu
-  uk: Вставити в папку
 menu.view_details:
   en: Details
   zh-TW: 詳細資料
@@ -1467,6 +1499,54 @@ tray.open:
   it: Nuova finestra
   pl: Nowe okno
   uk: Створити вікно
+tray.launcher:
+  en: Launcher
+  zh-TW: 啟動器
+  zh-CN: 启动器
+  de: Launcher
+  es: Lanzador
+  pt-BR: Inicializador
+  ja: ランチャー
+  ru: Лаунчер
+  fr: Lanceur
+  ko: 실행기
+  th: ตัวเรียกใช้งาน
+  vi: Trình khởi chạy
+  it: Avvio applicazioni
+  pl: Program uruchamiający
+  uk: Лаунчер
+tray.import_almrun:
+  en: Import ALMRun configuration
+  zh-TW: 匯入 ALMRun 設定
+  zh-CN: 导入 ALMRun 配置
+  ja: ALMRun の設定を読み込む
+  de: ALMRun-Konfiguration importieren
+  es: Importar configuración de ALMRun
+  pt-BR: Importar configuração do ALMRun
+  ru: Импортировать настройки ALMRun
+  fr: Importer la configuration ALMRun
+  ko: ALMRun 설정 가져오기
+  th: นำเข้าการตั้งค่า ALMRun
+  vi: Nhập cấu hình ALMRun
+  it: Importa configurazione ALMRun
+  pl: Importuj konfigurację ALMRun
+  uk: Імпортувати налаштування ALMRun
+tray.manage_launcher:
+  en: Command manager
+  zh-TW: 指令管理員
+  zh-CN: 命令管理器
+  ja: コマンドマネージャー
+  de: Befehlsverwaltung
+  es: Gestor de comandos
+  pt-BR: Gerenciador de comandos
+  ru: Управление командами
+  fr: Gestionnaire de commandes
+  ko: 명령 관리자
+  th: ตัวจัดการคำสั่ง
+  vi: Trình quản lý lệnh
+  it: Gestore dei comandi
+  pl: Menedżer poleceń
+  uk: Керування командами
 tray.takeover:
   en: Open folders in Arke
   zh-TW: 用 Arke 開啟資料夾
@@ -4003,3 +4083,37 @@ access.empty_bin:
   it: S
   pl: K
   uk: О
+
+# ─── The launcher's entry dialog (L-26): one file or folder added to the launcher
+menu.add_to_launcher:
+  en: "Add to Arke launcher"
+  zh-TW: "插入 Arke 快速啟動"
+  zh-CN: "插入 Arke 快速启动"
+  de: "Zum Arke-Schnellstart hinzufügen"
+  es: "Añadir al lanzador de Arke"
+  pt-BR: "Adicionar ao iniciador do Arke"
+  ja: "Arke ランチャーに追加"
+  ru: "Добавить в лаунчер Arke"
+  fr: "Ajouter au lanceur Arke"
+  ko: "Arke 실행기에 추가"
+  th: "เพิ่มในตัวเรียกใช้ Arke"
+  vi: "Thêm vào trình khởi chạy Arke"
+  it: "Aggiungi all'avvio rapido di Arke"
+  pl: "Dodaj do programu startowego Arke"
+  uk: "Додати до лаунчера Arke"
+access.add_to_launcher:
+  en: "L"
+  zh-TW: "L"
+  zh-CN: "L"
+  de: "L"
+  es: "L"
+  pt-BR: "I"
+  ja: "L"
+  ru: "Л"
+  fr: "L"
+  ko: "A"
+  th: "A"
+  vi: "A"
+  it: "A"
+  pl: "A"
+  uk: "Л"

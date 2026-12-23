@@ -2,3 +2,7 @@
 *.pdb
 /dist
 /dist-fast
+/portal
+# Local backups and the old launcher's folder stay off the remote: hundreds of megabytes.
+/backup_*
+/ALMRun*

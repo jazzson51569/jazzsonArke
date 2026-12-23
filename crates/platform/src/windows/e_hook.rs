@@ -19,11 +19,7 @@
 //! without, for one log line when File Explorer opens anyway (`Seen`), and what became of the last
 //! Win+E it took, for one line with each (`Took`). When Arke
 //! isn't running, or the foreground window belongs to an elevated program (Windows doesn't pass its
-//! keys to the hook), Win+E does what Windows does by itself. With a game or a tool run as
-//! administrator in front, the first Win+E opens File Explorer and the next, with File Explorer in
-//! front, opens Arke (#1915); only a hook in a process at that level could take it. The line logged
-//! as File Explorer opens says which case it was (`Opened`), from what the hook saw last: a Windows
-//! key released that it never saw pressed is such a press.
+//! keys to the hook), Win+E does what Windows does by itself.
 //!
 //! The hook runs on its own thread with a message loop (Windows calls it from there) and does
 //! nothing slow: it posts the request to the UI and returns. Windows silently removes a low-level
@@ -56,19 +52,12 @@ use std::time::{Duration, Instant};
 
 use arke_core::wide;
 use parking_lot::Mutex;
-use windows::Win32::Foundation::{
-    ERROR_SUCCESS, HANDLE, LPARAM, LRESULT, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
-};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LPARAM, LRESULT, WAIT_FAILED, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME,
-    RRF_RT_ANY, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
-};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_ANY, RegGetValueW};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcessId, INFINITE, SetEvent, WaitForMultipleObjects,
-};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, SetEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
@@ -105,10 +94,7 @@ const LATE_MAX_MS: u32 = 60_000;
 /// Installs at most this often for a late key or a request, so a PC so busy that every key is late
 /// doesn't reinstall (and log) on every key.
 const MIN_GAP_MS: u64 = 10_000;
-/// The backstop: installs again this long after the last install, whatever happened. A time,
-/// not an event, because Windows says nothing when it removes a hook that answered too slowly,
-/// nor when another program puts its own hook ahead of Arke's (#1143, #1384); the events there
-/// are (a late key, File Explorer opening at Home) already reinstall at once.
+/// The backstop: installs again this long after the last install, whatever happened.
 const PERIOD_MS: u64 = 5 * 60 * 1000;
 
 /// Where Windows notes the direct launch handlers of each session, under `HKEY_CURRENT_USER`.
@@ -419,10 +405,6 @@ fn wake() -> &'static Mutex<Option<Arc<Event>>> {
     WAKE.get_or_init(Mutex::default)
 }
 
-/// How recent a key event must be to explain a File Explorer opening at Home or This PC
-/// ([`Seen::why_opened`]): File Explorer shows its window well within this after Win+E.
-const RECENT_MS: u32 = 3000;
-
 /// When the hook last saw what could be a Win+E, for the one log line [`refresh`] writes: tick
 /// counts of `GetTickCount`, 0 for never. Kept in memory only, each overwritten by the next.
 struct Seen {
@@ -430,13 +412,6 @@ struct Seen {
     key: AtomicU32,
     /// A Windows key pressed.
     win: AtomicU32,
-    /// A Windows key released.
-    win_up: AtomicU32,
-    /// A Windows key went down and hasn't been seen released since.
-    win_down: AtomicBool,
-    /// That release came with no press seen before it: Windows gave the press to a program above
-    /// Arke's level, or a keyboard hook before Arke's kept it (#1915).
-    win_up_unseen: AtomicBool,
     /// An E with a Windows key held, or within [`WIN_SEEN_MS`] of one being pressed, left to
     /// Windows.
     passed: AtomicU32,
@@ -447,94 +422,26 @@ struct Seen {
 static SEEN: Seen = Seen {
     key: AtomicU32::new(0),
     win: AtomicU32::new(0),
-    win_up: AtomicU32::new(0),
-    win_down: AtomicBool::new(false),
-    win_up_unseen: AtomicBool::new(false),
     passed: AtomicU32::new(0),
     passed_with: AtomicU32::new(0),
 };
 
-/// Why File Explorer opened at Home or This PC while the hook ran, as far as what the hook saw in
-/// the last [`RECENT_MS`] tells ([`Seen::why_opened`]), for the log (#1915, #1663).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Opened {
-    /// The hook saw a Windows key released but never saw it pressed: the press, and the E with
-    /// it, went past the hook. `above`: the program in use before runs above Arke's level.
-    PressUnseen { above: bool },
-    /// This many milliseconds after a Win+E the hook took and kept from Windows.
-    AfterTaken(u32),
-    /// After a Win+E with Shift, Ctrl or Alt held, which the hook leaves to Windows.
-    LeftToWindows,
-    /// The hook saw a Windows key pressed but no E with it.
-    NoE,
-    /// No Windows key reached the hook.
-    NoKey { above: bool },
-}
-
-impl Opened {
-    /// The words for the log.
-    fn describe(self) -> String {
-        match self {
-            Self::PressUnseen { above: true } => "the hook saw a Windows key released but not \
-                 pressed: that Win+E was typed into a program running above Arke's level, whose \
-                 keys Windows doesn't pass to Arke's hook"
-                .to_owned(),
-            Self::PressUnseen { above: false } => "the hook saw a Windows key released but not \
-                 pressed: a keyboard hook before Arke's kept the press, or Windows went past the \
-                 hooks"
-                .to_owned(),
-            Self::AfterTaken(ms) => format!(
-                "{ms} ms after a Win+E the hook took and kept from Windows: Windows or another \
-                 program acted on that Win+E as well"
-            ),
-            Self::LeftToWindows => {
-                "after a Win+E the hook left to Windows (Shift, Ctrl or Alt held)".to_owned()
-            }
-            Self::NoE => "the hook saw a Windows key pressed but no E after it: a keyboard hook \
-                 before Arke's kept the E, or Windows went past the hooks"
-                .to_owned(),
-            Self::NoKey { above: true } => "no Windows key reached the hook: a program running \
-                 above Arke's level was in front, and Windows doesn't pass its keys to Arke's hook"
-                .to_owned(),
-            Self::NoKey { above: false } => "no Windows key reached the hook: File Explorer was \
-                 opened another way (the taskbar, Start), or a keyboard hook before Arke's kept \
-                 the keys"
-                .to_owned(),
-        }
-    }
-}
-
 impl Seen {
     fn clear(&self) {
-        for at in [
-            &self.key,
-            &self.win,
-            &self.win_up,
-            &self.passed,
-            &self.passed_with,
-        ] {
+        for at in [&self.key, &self.win, &self.passed, &self.passed_with] {
             at.store(0, Ordering::Relaxed);
         }
-        self.win_down.store(false, Ordering::Relaxed);
-        self.win_up_unseen.store(false, Ordering::Relaxed);
     }
 
     /// Notes one key event the hook got at `now`.
     fn note(&self, vk: u16, down: bool, verdict: Verdict, held: impl Fn(u16) -> bool, now: u32) {
         let now = now.max(1);
         self.key.store(now, Ordering::Relaxed);
-        if vk == VK_LWIN || vk == VK_RWIN {
-            if down {
-                self.win.store(now, Ordering::Relaxed);
-                self.win_down.store(true, Ordering::Relaxed);
-            } else {
-                let pressed = self.win_down.swap(false, Ordering::Relaxed);
-                self.win_up_unseen.store(!pressed, Ordering::Relaxed);
-                self.win_up.store(now, Ordering::Relaxed);
-            }
+        if !down {
             return;
         }
-        if !down {
+        if vk == VK_LWIN || vk == VK_RWIN {
+            self.win.store(now, Ordering::Relaxed);
             return;
         }
         let win = self.win.load(Ordering::Relaxed);
@@ -549,41 +456,12 @@ impl Seen {
         }
     }
 
-    /// Why File Explorer opened at Home or This PC at `now` ([`Opened`]): `took` is when the hook
-    /// last took a Win+E (0 for never), `above` whether the program in use before runs above
-    /// Arke's level. What happened last comes first: a press the hook never saw, typed after one it
-    /// took, explains the window rather than the one it took.
-    fn why_opened(&self, now: u32, took: u32, above: bool) -> Opened {
-        let recent = |at: u32| at != 0 && now.wrapping_sub(at) <= RECENT_MS;
-        let win_up = self.win_up.load(Ordering::Relaxed);
-        if recent(win_up) && self.win_up_unseen.load(Ordering::Relaxed) {
-            return Opened::PressUnseen { above };
-        }
-        if recent(took) {
-            return Opened::AfterTaken(now.wrapping_sub(took));
-        }
-        if recent(self.passed.load(Ordering::Relaxed)) {
-            return Opened::LeftToWindows;
-        }
-        if recent(self.win.load(Ordering::Relaxed)) {
-            return Opened::NoE;
-        }
-        Opened::NoKey { above }
-    }
-
-    /// What was seen, for the log: `last key 80 ms ago, Windows key 200 ms ago, released 90 ms
-    /// ago, no Win+E left to Windows`.
+    /// What was seen, for the log: `last key 80 ms ago, Windows key 200 ms ago, no Win+E left to
+    /// Windows`.
     fn describe(&self, now: u32) -> String {
         let ago = |at: &AtomicU32| match at.load(Ordering::Relaxed) {
             0 => "never".to_owned(),
             at => format!("{} ms ago", now.wrapping_sub(at)),
-        };
-        let released = match self.win_up.load(Ordering::Relaxed) {
-            0 => String::new(),
-            _ if self.win_up_unseen.load(Ordering::Relaxed) => {
-                format!(", released {} with no press seen", ago(&self.win_up))
-            }
-            _ => format!(", released {}", ago(&self.win_up)),
         };
         let passed = if self.passed.load(Ordering::Relaxed) == 0 {
             "no Win+E left to Windows".to_owned()
@@ -602,7 +480,7 @@ impl Seen {
             format!("Win+E left to Windows {} ({held} held)", ago(&self.passed))
         };
         format!(
-            "last key {}, Windows key {}{released}, {passed}",
+            "last key {}, Windows key {}, {passed}",
             ago(&self.key),
             ago(&self.win)
         )
@@ -722,29 +600,18 @@ fn hooks_timeout() -> String {
         )
 }
 
-/// The program in use before File Explorer opened, for [`refresh`] (`takeover.rs`).
-pub struct UsedBefore {
-    /// It runs above Arke's level (or at one Arke can't read): Windows passes none of the keys
-    /// typed into it to Arke's hook.
-    pub above: bool,
-    /// The words for the log, its file name only when `above`.
-    pub text: String,
-}
-
 /// Asks the running hook, if there is one, to install itself again. Called when File Explorer
 /// opened at Home or This PC while the hook runs: either the user opened it on purpose (the
 /// taskbar icon, Start), or Win+E went past a hook Windows removed. Reinstalling is harmless in the
 /// first case and repairs the second, so the next Win+E opens Arke. Cheap; from any thread.
 ///
-/// Also logs why the window opened as far as the hook can tell ([`Opened`]), what it had seen by
-/// then, what became of the last Win+E it took (`Took`), and `before`: the program in use before
-/// and whether it runs above Arke's level, so a report says why Win+E was missed (#34, #1410), went
-/// to File Explorer as well (#1663), or never reached the hook (#1915: typed into a game running
-/// as administrator, whose keys Windows doesn't pass to a hook of a program below its level). With
-/// no hook running while "Win+E opens Arke too" is on ([`set_wanted`]), logs instead what the
-/// direct launch check reads now (#1384): if that was a Win+E, Windows went past the registration
-/// without the sign the check looks for.
-pub fn refresh(before: impl FnOnce() -> UsedBefore) {
+/// Also logs what the hook had seen by then, what became of the last Win+E it took (`Took`), and
+/// `before`: the program in use before and whether it runs above Arke's level, so a report says why
+/// Win+E was missed (#34, #1410) or went to File Explorer as well (#1663). With no hook
+/// running while "Win+E opens Arke too" is on ([`set_wanted`]), logs instead what the direct launch
+/// check reads now (#1384): if that was a Win+E, Windows went past the registration without the
+/// sign the check looks for.
+pub fn refresh(before: impl FnOnce() -> String) {
     // A share of the event, so it stays open even if the hook stops meanwhile.
     let event = wake().lock().clone();
     if event.is_none() && WANTED.load(Ordering::Relaxed) {
@@ -752,7 +619,7 @@ pub fn refresh(before: impl FnOnce() -> UsedBefore) {
             "Win+E: File Explorer opened at Home or This PC and no Win+E hook runs; direct launch \
              {} ({})",
             if direct_launch_active() {
-                "on now, the hook starts when the change is noticed"
+                "on now, the hook starts within half a minute"
             } else {
                 "off, Win+E is left to the registration"
             },
@@ -762,15 +629,12 @@ pub fn refresh(before: impl FnOnce() -> UsedBefore) {
     if let Some(event) = event {
         // SAFETY: plain Win32 call; reads the tick count.
         let now = unsafe { GetTickCount() };
-        let before = before();
-        let why = SEEN.why_opened(now, TOOK.at.load(Ordering::Relaxed), before.above);
         log::info!(
-            "Win+E hook: File Explorer opened at Home or This PC: {}; {}; {}; {}; {}",
-            why.describe(),
+            "Win+E hook: {}; {}; {}; {}",
             SEEN.describe(now),
             TOOK.last(now),
             hooks_timeout(),
-            before.text
+            before()
         );
         REFRESH_ASKED.store(true, Ordering::SeqCst);
         // SAFETY: the event stays open while `event` holds a share of it.
@@ -785,126 +649,6 @@ pub fn refresh(before: impl FnOnce() -> UsedBefore) {
 /// not a hook runs for it. Cheap; from any thread.
 pub fn set_wanted(wanted: bool) {
     WANTED.store(wanted, Ordering::Relaxed);
-}
-
-/// Where the direct launch state can change, deepest first: the handlers key (its values, no
-/// subkeys), else the session's key, else `SessionInfo`, both with their subkeys so the key
-/// appearing below is heard. Each is tried in turn when the watch is armed, since a key that
-/// doesn't exist can't be watched.
-fn watch_candidates(session: &str) -> [(String, bool); 3] {
-    [
-        (handlers_key(session), false),
-        (format!(r"{SESSION_INFO}\{session}"), true),
-        (SESSION_INFO.to_owned(), true),
-    ]
-}
-
-/// Opens the first of `watch_candidates` that exists, for notifications, and asks Windows to set
-/// `changed` when it or what is below it (as the candidate says) changes. One notice per request:
-/// the caller asks again after each. `None` when none exists or Windows refuses.
-fn arm(session: &str, changed: &Event) -> Option<Owned<HKEY>> {
-    for (path, subtree) in watch_candidates(session) {
-        let path = wide(path);
-        let mut handle = HKEY::default();
-        // SAFETY: the path is NUL-terminated and outlives the call; the out pointer is valid.
-        let opened = unsafe {
-            RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR(path.as_ptr()),
-                None,
-                KEY_NOTIFY,
-                &raw mut handle,
-            )
-        };
-        if opened != ERROR_SUCCESS {
-            continue;
-        }
-        // SAFETY: RegOpenKeyExW opened a new key that only this holds; Owned closes it once.
-        let key = unsafe { Owned::new(handle) };
-        // SAFETY: the key is open for notifications and the event outlives it (the caller keeps
-        // both for the wait); asynchronous, so it returns at once.
-        let asked = unsafe {
-            RegNotifyChangeKeyValue(
-                *key,
-                subtree,
-                REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
-                Some(*changed.0),
-                true,
-            )
-        };
-        if asked == ERROR_SUCCESS {
-            return Some(key);
-        }
-    }
-    None
-}
-
-/// The watch thread: wakes when the registry says the direct launch state may have changed and
-/// sends `tx` a request to read it again, and sleeps otherwise.
-fn watch_registry(stop: &Event, tx: &flume::Sender<()>) {
-    let session = session().to_string();
-    let Some(changed) = Event::new(false) else {
-        return;
-    };
-    let mut was_changed = false;
-    loop {
-        // Armed again before the request goes out, so a change after the read it asks for is
-        // heard too. The key is opened anew each time: one deleted and made again (Explorer
-        // restarting) is not the key the last request was for.
-        let key = arm(&session, &changed);
-        if was_changed {
-            // Ignored: a request is already waiting when the queue is full.
-            let _ = tx.try_send(());
-        }
-        let handles = [*stop.0, *changed.0];
-        let watched = if key.is_some() {
-            &handles[..]
-        } else {
-            &handles[..1]
-        };
-        // SAFETY: both handles are events that the caller and this thread keep open.
-        let woke = unsafe { WaitForMultipleObjects(watched, false, INFINITE) };
-        if woke != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
-            // Stopped, or the wait failed: either way nothing is left to wait for.
-            return;
-        }
-        was_changed = true;
-    }
-}
-
-/// Follows the state [`direct_launch_active`] reads without a timer: the registry tells when
-/// Windows changes it, and so does Explorer restarting (the taskbar is created again, which is
-/// when Windows rewrites it). Each of those sends a request on the channel given to
-/// [`Self::start`]; the one who gets it reads the state. Dropping this ends the thread.
-pub struct DirectLaunchWatch {
-    stop: Arc<Event>,
-}
-
-impl DirectLaunchWatch {
-    /// Starts watching; each change arrives on `tx`. The state isn't read here, so the first read
-    /// is up to the caller.
-    pub fn start(tx: flume::Sender<()>) -> Option<Self> {
-        let stop = Event::new(true)?;
-        let event = Arc::clone(&stop);
-        let thread_tx = tx.clone();
-        std::thread::Builder::new()
-            .name("direct-launch-watch".into())
-            .spawn(move || watch_registry(&event, &thread_tx))
-            .ok()?;
-        super::tray::follow_taskbar_restarts(Some(tx));
-        Some(Self { stop })
-    }
-}
-
-impl Drop for DirectLaunchWatch {
-    fn drop(&mut self) {
-        super::tray::follow_taskbar_restarts(None);
-        // SAFETY: the event lives as long as `self.stop`, which this holds.
-        if let Err(err) = unsafe { SetEvent(*self.stop.0) } {
-            // The thread stays asleep until the process ends; it holds nothing but the key.
-            log::debug!("Win+E: could not wake the direct launch watch to stop: {err}");
-        }
-    }
 }
 
 /// The running hook; dropping it removes the hook and ends its thread.
@@ -975,11 +719,32 @@ impl Drop for Hook {
 /// priority. Both are hints; the hook runs either way.
 fn keep_responsive() {
     use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+        GetCurrentThread, SetThreadInformation, SetThreadPriority,
+        THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_TIME_CRITICAL, ThreadPowerThrottling,
     };
-    super::opt_out_of_ecoqos("Win+E hook");
     // SAFETY: GetCurrentThread returns a pseudo handle that needs no closing.
     let thread = unsafe { GetCurrentThread() };
+    // The control bit set with the state bit clear: explicitly not throttled, whatever the
+    // process asks for.
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    // SAFETY: thread is this thread's pseudo handle; state is a valid
+    // THREAD_POWER_THROTTLING_STATE of the size passed.
+    let unthrottled = unsafe {
+        SetThreadInformation(
+            thread,
+            ThreadPowerThrottling,
+            (&raw const state).cast(),
+            u32::try_from(size_of::<THREAD_POWER_THROTTLING_STATE>()).unwrap_or(12),
+        )
+    };
+    if let Err(err) = unthrottled {
+        log::debug!("Win+E hook: could not opt out of EcoQoS: {err}");
+    }
     // SAFETY: thread is this thread's pseudo handle; only this thread changes.
     if let Err(err) = unsafe { SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL) } {
         log::debug!("Win+E hook: could not raise its priority: {err}");
@@ -1213,22 +978,6 @@ fn mask_start_menu() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The watch goes to the narrowest key there is, and to one that sees the handlers key
-    /// appear while it doesn't exist yet.
-    #[test]
-    fn the_watch_starts_at_the_handlers_and_widens_to_where_they_would_appear() {
-        let keys = watch_candidates("2");
-        assert_eq!(
-            keys[0],
-            (handlers_key("2"), false),
-            "the values of the handlers key itself"
-        );
-        assert!(keys[1].1 && keys[1].0.ends_with(r"SessionInfo\2"));
-        assert!(keys[2].1 && keys[2].0.ends_with("SessionInfo"));
-        // Each one contains the one before it, so a key made later is below one watched.
-        assert!(keys[0].0.starts_with(&keys[1].0) && keys[1].0.starts_with(&keys[2].0));
-    }
 
     fn press(vk: u16, up: bool) -> INPUT {
         INPUT {
@@ -1667,84 +1416,9 @@ mod tests {
         Seen {
             key: AtomicU32::new(0),
             win: AtomicU32::new(0),
-            win_up: AtomicU32::new(0),
-            win_down: AtomicBool::new(false),
-            win_up_unseen: AtomicBool::new(false),
             passed: AtomicU32::new(0),
             passed_with: AtomicU32::new(0),
         }
-    }
-
-    /// A whole Win+E the hook took, from the Windows key going down at `at`.
-    fn note_taken_win_e(seen: &Seen, at: u32) {
-        let held = |k| k == VK_LWIN;
-        seen.note(VK_LWIN, true, Verdict::Pass, |_| false, at);
-        seen.note(VK_E, true, Verdict::Open, held, at + 190);
-        seen.note(VK_E, false, Verdict::Swallow, held, at + 260);
-        seen.note(VK_LWIN, false, Verdict::Pass, |_| false, at + 340);
-    }
-
-    /// #1915: File Explorer opened some seconds after a Win+E the hook took, the Arke window of that
-    /// one long closed. The press that opened it was typed into a game running as administrator:
-    /// the hook got none of it, or only the Windows key's release once File Explorer came up.
-    #[test]
-    fn a_win_e_typed_into_a_program_above_arke_is_told_apart() {
-        // The first reporter's log: the release reached the hook, 47 ms before the window.
-        let seen = seen();
-        note_taken_win_e(&seen, 40_676);
-        seen.note(VK_LWIN, false, Verdict::Pass, |_| false, 48_078);
-        let now = 48_125;
-        let why = seen.why_opened(now, 40_866, true);
-        assert_eq!(why, Opened::PressUnseen { above: true });
-        assert!(why.describe().contains("above Arke's level"));
-        assert_eq!(
-            seen.describe(now),
-            "last key 47 ms ago, Windows key 7449 ms ago, released 47 ms ago with no press seen, \
-             no Win+E left to Windows"
-        );
-        // The second's: nothing of it reached the hook.
-        let seen = self::seen();
-        note_taken_win_e(&seen, 30_510);
-        let why = seen.why_opened(37_160, 30_700, true);
-        assert_eq!(why, Opened::NoKey { above: true });
-        assert!(why.describe().contains("in front"));
-        assert!(
-            seen.describe(37_160).contains("released 6310 ms ago, "),
-            "the taken press's release was seen"
-        );
-    }
-
-    /// #1663: File Explorer right after a Win+E the hook took is told apart from one it never saw;
-    /// a press the hook never saw after one it took explains the window instead.
-    #[test]
-    fn why_file_explorer_opened_goes_by_the_latest_press() {
-        let seen = seen();
-        note_taken_win_e(&seen, 10_000);
-        assert_eq!(
-            seen.why_opened(10_320, 10_190, false),
-            Opened::AfterTaken(130)
-        );
-        // Then a press typed into a program above Arke's level, its release seen.
-        seen.note(VK_LWIN, false, Verdict::Pass, |_| false, 11_000);
-        assert_eq!(
-            seen.why_opened(11_100, 10_190, true),
-            Opened::PressUnseen { above: true }
-        );
-        // The Windows key alone, with no E, and nothing at all.
-        let seen = self::seen();
-        seen.note(VK_LWIN, true, Verdict::Pass, |_| false, 20_000);
-        assert_eq!(seen.why_opened(20_500, 0, false), Opened::NoE);
-        assert_eq!(
-            seen.why_opened(30_000, 0, false),
-            Opened::NoKey { above: false },
-            "too long ago to explain it"
-        );
-        // Win+Shift+E, which the hook leaves to Windows.
-        let seen = self::seen();
-        seen.note(VK_LWIN, true, Verdict::Pass, |_| false, 40_000);
-        let held = |k| k == VK_LWIN || k == VK_SHIFT;
-        seen.note(VK_E, true, Verdict::Pass, held, 40_100);
-        assert_eq!(seen.why_opened(40_300, 0, false), Opened::LeftToWindows);
     }
 
     /// #34: the log line says why a Win+E was missed, without saying what was typed.

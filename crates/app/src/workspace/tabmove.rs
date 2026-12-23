@@ -22,14 +22,15 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Styled, Window, WindowHandle, canvas, point, px,
 };
 
-use super::Workspace;
+use super::{Workspace, panes};
 use crate::explorer::Explorer;
 
 /// A tab on its way to another window: each pane's folder and history, and how the tab was set up.
 pub(crate) struct MovedTab {
     panes: Vec<(PathBuf, History)>,
     active_pane: usize,
-    ratio: f32,
+    /// The layout the tab's panes were split into (one pane, or panes without a folder: none).
+    layout: Option<panes::PaneLayout>,
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
@@ -371,7 +372,7 @@ impl Workspace {
             .collect();
         (!panes.is_empty()).then(|| MovedTab {
             active_pane: tab.active_pane.min(panes.len() - 1),
-            ratio: tab.ratio,
+            layout: self.kept_layout(ix, cx),
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
             synced: tab.synced && panes.len() > 1,
@@ -424,7 +425,7 @@ impl Workspace {
     }
 
     /// Gives tab `ix` (open on the moved tab's first folder) the rest of the moved tab: the other
-    /// side of a split, each side's history, and Home on top if it was there.
+    /// panes of a split, each one's history, and Home on top if it was there.
     fn apply_moved(
         &mut self,
         ix: usize,
@@ -436,11 +437,13 @@ impl Workspace {
         let Some((_, first)) = panes.next() else {
             return;
         };
-        let second = panes.next();
-        if let Some((path, _)) = &second {
-            self.split(ix, path.clone(), window, cx);
+        let rest: Vec<(PathBuf, History)> = panes.collect();
+        for (path, _) in &rest {
+            if self.tabs[ix].panes.len() < panes::MAX_PANES {
+                self.append_pane(ix, path.clone(), window, cx);
+            }
         }
-        let histories = std::iter::once(first).chain(second.map(|(_, h)| h));
+        let histories = std::iter::once(first).chain(rest.into_iter().map(|(_, history)| history));
         let Some(tab) = self.tabs.get_mut(ix) else {
             return;
         };
@@ -450,9 +453,13 @@ impl Workspace {
                 cx.notify();
             });
         }
-        tab.active_pane = moved.active_pane.min(tab.panes.len() - 1);
-        tab.ratio = moved.ratio.clamp(0.2, 0.8);
-        tab.synced = moved.synced && tab.is_split();
+        let panes = tab.panes.len();
+        tab.active_pane = moved.active_pane.min(panes - 1);
+        tab.layout = moved
+            .layout
+            .filter(|layout| layout.valid(panes))
+            .unwrap_or_else(|| panes::PaneLayout::chain(panes, 0.5));
+        tab.synced = moved.synced && tab.is_pair();
         self.active = ix;
         if moved.home {
             // Its history already holds the page as the place it was left from.

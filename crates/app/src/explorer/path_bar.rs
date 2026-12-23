@@ -280,25 +280,9 @@ pub(super) struct PathBar {
     pub(super) home: Option<FocusHandle>,
     /// Width of the title bar slot the bar fills.
     pub(super) slot: SlotWidth,
-    /// The width the slot gets in the frame being drawn, worked out from the row's layout (see
-    /// [`Self::room`]); `None` while the row is squeezed or not measured yet.
-    ahead: std::cell::Cell<Option<Pixels>>,
 }
 
 impl PathBar {
-    /// The room the breadcrumbs fit in: the slot's width this frame when the row's layout says
-    /// it, else the one measured on the frame before. The measured width is a frame late
-    /// when the row's info changes with the folder (going up selects the folder left, which
-    /// swaps the buttons), which made the levels fold wrongly for a frame (#2129).
-    pub(super) fn room(&self) -> Pixels {
-        self.ahead.get().unwrap_or_else(|| self.slot.get())
-    }
-
-    /// Records the slot's width for this frame from the row's layout, or forgets it.
-    pub(super) fn set_ahead(&self, width: Option<Pixels>) {
-        self.ahead.set(width);
-    }
-
     pub(super) fn new(input: Entity<TextInput>) -> Self {
         Self {
             input,
@@ -310,7 +294,6 @@ impl PathBar {
             editing: false,
             home: None,
             slot: SlotWidth::default(),
-            ahead: std::cell::Cell::new(None),
         }
     }
 
@@ -666,8 +649,7 @@ impl Explorer {
         // Network: the shares opened before, by name, as the sidebar's Network lists them.
         let mut shares: Vec<std::path::PathBuf> = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .state
-            .get()
+            .settings
             .net_places
             .iter()
             .filter(|s| !crate::place_names::listed_among(&self.places, s))
@@ -767,8 +749,11 @@ impl Explorer {
         match target {
             Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
             Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
-            // The same history "Clear history" in the bar's right-click menu forgets.
-            Some(Go::ClearHistory) => crate::session_state::clear_recent_folders(cx),
+            Some(Go::ClearHistory) => {
+                // The same history "Clear history" in the bar's right-click menu forgets.
+                crate::settings::SettingsStore::global(cx)
+                    .update(cx, |s, cx| s.update(|st| st.recent.clear(), cx));
+            }
             None => {}
         }
     }
@@ -788,8 +773,7 @@ impl Explorer {
         self.clear_suggestions();
         let recent = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .state
-            .get()
+            .settings
             .recent
             .clone();
         let mut items: Vec<PopupItem> = recent_locations(&recent)
@@ -982,7 +966,7 @@ impl Explorer {
             .display_path()
             .map_or_default(arke_core::path::breadcrumbs);
         for (label, path) in &mut crumbs {
-            if let Some(name) = self.place_name(path) {
+            if let Some(name) = crate::place_names::shown_name(&self.display.place_names, path) {
                 *label = name;
             }
         }
@@ -1084,7 +1068,7 @@ impl Explorer {
         let total = crumbs.len();
         // Too narrow even for "… › current folder" (a split pane in a small window): just the
         // current folder. Up still goes up.
-        let slot = self.path_bar.room();
+        let slot = self.path_bar.slot.get();
         if compact && total > 1 && slot > px(0.) && slot < theme::scaled_px(140.) {
             let hidden = crumbs[..total - 1].to_vec();
             let current = crumbs.into_iter().last();
@@ -1132,7 +1116,7 @@ impl Explorer {
         compact: bool,
         window: &Window,
     ) -> (Option<std::ops::Range<usize>>, bool) {
-        let slot = self.path_bar.room();
+        let slot = self.path_bar.slot.get();
         if slot <= px(0.) {
             return (None, compact);
         }
@@ -1175,7 +1159,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if slot.replace(b.size.width) != b.size.width {
-                    crate::redraw::after_this_frame(window);
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             |_, (), _, _| {},
@@ -1248,7 +1232,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if bounds.replace(b) != b {
-                    crate::redraw::after_this_frame(window);
+                    window.refresh();
                 }
             },
             |_, (), _, _| {},

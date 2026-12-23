@@ -42,9 +42,7 @@ const RETRY_WAITS: [Duration; 3] = [
     Duration::from_hours(1),
 ];
 /// Minutes with no window open (in the background) and no file operation running before the
-/// update goes in by itself, when it could not go in at once (a copy was still running). A
-/// grace time the user gets, not a wait for something to happen: the events (the last window
-/// closed, the last copy done) start it, and it only runs while an update waits to go in.
+/// update goes in by itself, when it could not go in at once (a copy was still running).
 pub(crate) const IDLE_MINUTES: u32 = 1;
 const MINUTE: Duration = Duration::from_mins(1);
 /// Wait after the last window closes before a downloaded update goes in, so a window opened
@@ -573,17 +571,6 @@ pub(crate) fn note_quit(reason: QuitReason) {
     QUIT_REASON.store(reason as u8, Ordering::Relaxed);
 }
 
-/// Why Arke is quitting, as noted ([`note_quit`]); `None` when nothing was (Windows ending the
-/// session, a quit that didn't say). Read before [`on_quit`], which uses it up.
-pub(crate) fn quit_reason() -> Option<QuitReason> {
-    match QUIT_REASON.load(Ordering::Relaxed) {
-        1 => Some(QuitReason::User),
-        2 => Some(QuitReason::Update),
-        3 => Some(QuitReason::Other),
-        _ => None,
-    }
-}
-
 /// The download to put in place when Arke quits.
 fn to_apply(cx: &App) -> Option<PathBuf> {
     let ready = cx.try_global::<Quiet>().and_then(|q| q.ready.clone());
@@ -636,14 +623,7 @@ pub(crate) fn on_quit(cx: &mut App) {
     if update::is_setup(&file) && (session_end || !host.installs_silently()) {
         // Windows may end the installer halfway through shutting down, and one that asks for
         // approval would ask out of nowhere: both wait for a start of their own.
-        log::info!(
-            "update: the installer waits for the next start ({})",
-            if session_end {
-                "Windows is shutting down"
-            } else {
-                "Arke's folder can't be written without approval: only \"Restart now\" runs it"
-            }
-        );
+        log::info!("update: the installer waits for the next start");
         return;
     }
     match host.apply(&file, Launch::Nothing) {
@@ -987,7 +967,8 @@ impl Host for RealHost {
             if interrupted(launch) {
                 return Ok(Applied::Interrupted);
             }
-            let mut setup = update::setup_command(file, self.installs_silently());
+            let mut setup = std::process::Command::new(file);
+            setup.args(update::setup_flags(self.installs_silently()));
             match launch {
                 Launch::Nothing => {}
                 Launch::Background => {

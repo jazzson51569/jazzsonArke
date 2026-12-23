@@ -283,7 +283,8 @@ impl Workspace {
             .gap(theme::s_4())
             // After the window's gap before the paper (`theme::sidebar_width`).
             .pl(theme::s_8())
-            .child(crate::brand::sidebar_mark())
+            // The mark with the build's version under it, as the sidebar's top row has them.
+            .child(crate::brand::mark_with_version())
             .child(
                 crate::components::IconButton::new(
                     "title-settings",

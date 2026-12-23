@@ -552,10 +552,7 @@ impl Shell for SystemShell {
                 .and_then(|i| entries[i].clone())
         };
         let mut failed = Vec::new();
-        // One call per program and folder, as before. (On Windows one program gets the files of
-        // several folders in one call, #1979.)
-        let key = |p: &Path| entry_at(p).map(|e| (p.parent().map(Path::to_path_buf), e.id));
-        for group in open_groups(paths, key) {
+        for group in open_groups(paths, |p| entry_at(p).map(|e| e.id)) {
             let result = group
                 .first()
                 .and_then(|first| entry_at(first))
@@ -602,14 +599,6 @@ impl Shell for SystemShell {
         };
         open_with(&entry, &[path.to_path_buf()])?;
         Ok(true)
-    }
-
-    /// The desktop's own app chooser (the portal's, as every program on it gets), which opens the
-    /// file with the pick; closing it opens nothing and is no error.
-    fn choose_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        arke_platform::linux::open_with_chooser::choose_app(path)?;
-        Ok(())
     }
 
     fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {

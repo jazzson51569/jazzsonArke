@@ -20,7 +20,7 @@ use arke_core::remote::RemoteUrl;
 use super::{Remotes, TransferSink};
 use crate::error::{RemoteError, RemoteResult};
 use crate::mtp::{
-    Access, AccessBook, NewFile, Object, WriteFailure, child_path, parent_and_name, storage_of,
+    Access, AccessBook, Object, WriteFailure, child_path, parent_and_name, storage_of,
 };
 
 impl Remotes {
@@ -46,20 +46,6 @@ impl Remotes {
             self.phones.set(&url.host, storage, access);
         }
         Ok(access)
-    }
-
-    /// Whether the device of `url` has left a request unanswered for a while: Windows is reading
-    /// everything on it again ([`crate::mtp::Portable::stalled`]). Memory only: for the UI thread.
-    pub fn phone_stalled(&self, url: &RemoteUrl) -> bool {
-        url.scheme.is_mtp() && self.portable.stalled(&url.host)
-    }
-
-    /// The user left a folder of the device of `url` while it was stalled: what only looked at it
-    /// is withdrawn from Windows' driver where it can be. Returns at once.
-    pub fn give_up_on_phone(&self, url: &RemoteUrl) {
-        if url.scheme.is_mtp() {
-            self.portable.give_up(&url.host);
-        }
     }
 
     /// As kept, or asked when it wasn't.
@@ -137,17 +123,13 @@ impl Remotes {
         &self,
         url: &RemoteUrl,
         reader: &mut dyn Read,
-        file: NewFile,
+        len: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         if !self.phone_access_now(url)?.create {
             return Err(RemoteError::ReadOnly);
         }
-        let len = file.len;
-        match self
-            .portable
-            .write(&url.host, &url.path, reader, file, sink)
-        {
+        match self.portable.write(&url.host, &url.path, reader, len, sink) {
             Ok(size) if size == len => Ok(()),
             Ok(size) => {
                 log::warn!("portable device: {len} bytes written, the device holds {size}");

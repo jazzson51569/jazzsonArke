@@ -462,9 +462,9 @@ impl Sidebar {
         if editing { here } else { Self::fitting(here) }
     }
 
-    /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
-    /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
-    /// column; no name, since the taskbar and Alt+Tab already show it.
+    /// Vertical tabs: the sidebar top row has the Arke mark and the build's version, then back,
+    /// forward and refresh for the active pane (like Arc); the rest is window drag area. The mark
+    /// sits on the sidebar's icon column; no name, since the taskbar and Alt+Tab already show it.
     pub(super) fn render_brand_row(&self, cx: &App) -> Option<gpui::Div> {
         use crate::explorer::{GoForward, Refresh, ghost_button, ghost_button_signal};
         let view = self.props.view.clone()?;
@@ -553,7 +553,7 @@ impl Sidebar {
                         .flex()
                         .items_center()
                         .pl(theme::s_12())
-                        .child(crate::brand::sidebar_mark()),
+                        .child(crate::brand::mark_with_version()),
                 )
                 .children(buttons)
                 .child(
@@ -571,7 +571,10 @@ impl Sidebar {
     /// first (it is in the menus too), then Refresh (F5), then Forward.
     fn fitting(mut here: Vec<(crate::layout::Item, bool)>) -> Vec<(crate::layout::Item, bool)> {
         use crate::layout::Item;
-        let mark = theme::s_4() + theme::icon() + theme::s_8() + theme::s_2();
+        // The mark, with the build's version under it: the block is as wide as the wider of the
+        // two (`crate::brand::mark_with_version`), so the version costs the buttons a row of
+        // their own at most.
+        let mark = theme::s_4() + theme::icon().max(theme::scaled_px(50.)) + theme::s_2();
         let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
         let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle;
         let button = theme::h_ctl() + theme::s_2();
@@ -672,20 +675,6 @@ impl Sidebar {
         })
     }
 
-    /// The column's right click menu: turn opening on hover off or on (`peek`: it is on).
-    fn peek_menu(peek: bool) -> Vec<super::sidebar::SidebarRow> {
-        vec![(
-            if peek {
-                t!("sidebar.peek_off")
-            } else {
-                t!("sidebar.peek_on")
-            }
-            .into_owned()
-            .into(),
-            SidebarAction::SetSidebarPeek(!peek),
-        )]
-    }
-
     /// The collapsed sidebar.
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let horizontal = Workspace::horizontal_tabs(cx);
@@ -700,10 +689,6 @@ impl Sidebar {
         let home_hidden = super::sidebar::section_hidden(SidebarSection::Home, cx);
         let places = self.rail_places(&runs.above, home_open, cx);
         let below = self.rail_places(&runs.below, home_open, cx);
-        let nav = self.rail_nav(cx);
-        let sticky_home = runs.sticky_home && !home_hidden;
-        // Whether anything is drawn above the tabs, which then have a rule over them.
-        let above_tabs = nav.is_some() || sticky_home || !places.is_empty();
         let tabs: Vec<AnyElement> = if horizontal {
             Vec::new()
         } else {
@@ -711,7 +696,16 @@ impl Sidebar {
                 .map(|ix| self.rail_tab(ix, cx))
                 .collect()
         };
-        let menu = Self::peek_menu(peek);
+        let menu = vec![(
+            if peek {
+                t!("sidebar.peek_off")
+            } else {
+                t!("sidebar.peek_on")
+            }
+            .into_owned()
+            .into(),
+            SidebarAction::SetSidebarPeek(!peek),
+        )];
         div()
             .id("sidebar-rail")
             .debug_selector(|| "sidebar-rail".to_owned())
@@ -759,26 +753,25 @@ impl Sidebar {
                 )
             })
             // Back and forward, which the full sidebar has in its title row.
-            .children(nav)
-            .when(sticky_home, |d| d.child(self.rail_home(home_open)))
-            // Places and tabs each scroll on their own when the window is short, like the full
-            // sidebar. With the tabs first there are no places above them: no empty block, so the
-            // tabs follow the buttons at the top as they do in the full sidebar (#2275).
-            .when(!places.is_empty(), |d| {
-                d.child(super::sidebar::scrolling(
-                    div()
-                        .id("rail-places")
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(theme::s_2()),
-                    places,
-                    &self.rail_places_scroll,
-                    div().w_full().flex_initial().min_h(buttons_h(2.)),
-                ))
+            .children(self.rail_nav(cx))
+            .when(runs.sticky_home && !home_hidden, |d| {
+                d.child(self.rail_home(home_open))
             })
+            // Places and tabs each scroll on their own when the window is short, like the full
+            // sidebar.
+            .child(super::sidebar::scrolling(
+                div()
+                    .id("rail-places")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(theme::s_2()),
+                places,
+                &self.rail_places_scroll,
+                div().w_full().flex_initial().min_h(buttons_h(2.)),
+            ))
             .when(!horizontal, |d| {
-                d.children(self.rail_tab_list(tabs, above_tabs, &self.rail_tabs_scroll))
+                d.children(self.rail_tab_list(tabs, &self.rail_tabs_scroll))
             })
             // The sections arranged below the tabs.
             .when(!below.is_empty(), |d| {
@@ -910,48 +903,40 @@ impl Sidebar {
     }
 
     /// The vertical tabs (scrolling on their own) and the New tab button.
-    /// `rule`: something is drawn above the tabs, so a line parts them from it.
-    fn rail_tab_list(
-        &self,
-        tabs: Vec<AnyElement>,
-        rule: bool,
-        scroll: &gpui::ScrollHandle,
-    ) -> Vec<AnyElement> {
+    fn rail_tab_list(&self, tabs: Vec<AnyElement>, scroll: &gpui::ScrollHandle) -> [AnyElement; 3] {
         // Up to two tabs stay in view however short the window gets; one tab keeps only its own
         // height, leaving the rest to the places above.
         let keep = tabs.len().clamp(1, 2) as f32;
-        let rule = rule.then(divider);
-        rule.into_iter()
-            .chain([
-                super::sidebar::scrolling(
-                    div()
-                        .id("rail-tabs")
-                        .a11y(gpui::Role::TabList, t!("sidebar.tabs"))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(theme::s_2()),
-                    tabs,
-                    scroll,
-                    div()
-                        .w_full()
-                        .flex_initial()
-                        .flex_shrink(super::sidebar::TABS_GIVE_WAY)
-                        .min_h(buttons_h(keep)),
-                )
-                .into_any_element(),
-                rail_button(
-                    "rail-new-tab",
-                    icon(Icon::Plus, false),
-                    &t!("sidebar.new_tab"),
-                    false,
-                )
-                .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
-                    this.open_palette(&OpenPalette, window, cx);
-                }))
-                .into_any_element(),
-            ])
-            .collect()
+        [
+            divider(),
+            super::sidebar::scrolling(
+                div()
+                    .id("rail-tabs")
+                    .a11y(gpui::Role::TabList, t!("sidebar.tabs"))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(theme::s_2()),
+                tabs,
+                scroll,
+                div()
+                    .w_full()
+                    .flex_initial()
+                    .flex_shrink(super::sidebar::TABS_GIVE_WAY)
+                    .min_h(buttons_h(keep)),
+            )
+            .into_any_element(),
+            rail_button(
+                "rail-new-tab",
+                icon(Icon::Plus, false),
+                &t!("sidebar.new_tab"),
+                false,
+            )
+            .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
+                this.open_palette(&OpenPalette, window, cx);
+            }))
+            .into_any_element(),
+        ]
     }
 
     /// The quick access folders, the current one lit. Those the full sidebar draws as tiles go
@@ -993,7 +978,7 @@ impl Sidebar {
                     )
                     .into_any_element(),
                 };
-                self.rail_folder(("rail-tile", ix), glyph, &label, path, (here, true), cx)
+                self.rail_folder(("rail-tile", ix), glyph, &label, path, here, cx)
             })
             .collect()
     }
@@ -1006,7 +991,7 @@ impl Sidebar {
         icon_el: AnyElement,
         label: &str,
         path: PathBuf,
-        (here, favorite): (bool, bool),
+        here: bool,
         cx: &App,
     ) -> AnyElement {
         let place = DropPlace::folder(
@@ -1019,12 +1004,6 @@ impl Sidebar {
         rail_button(id, icon_el, label, here)
             .children(place.spring_bar(cx))
             .drop_target(place)
-            .when(favorite, |d| {
-                d.on_mouse_down(
-                    MouseButton::Right,
-                    self.favorite_menu_on_click(open.clone()),
-                )
-            })
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 this.open_clicked(open.clone(), e.modifiers(), window, cx);
             }))
@@ -1035,43 +1014,6 @@ impl Sidebar {
                 }),
             )
             .into_any_element()
-    }
-
-    /// Right click on a favorite's button: its menu, the one the tile and the list row open, so a
-    /// favorite can be taken off the list from the collapsed sidebar too.
-    fn favorite_menu_on_click(
-        &self,
-        path: PathBuf,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        self.on_window(move |this, e: &MouseDownEvent, window, cx| {
-            let items = this.folder_menu(&path, super::sidebar::MenuFor::Favorite, cx);
-            this.open_folder_menu(e.position, items, false, window, cx);
-        })
-    }
-
-    /// A favorite that is a file (#348): its type's icon; a click opens it (`open_clicked`), and
-    /// nothing is dropped into it, but into a zip (#1490).
-    fn rail_pin_file(&self, ix: usize, path: PathBuf, label: &str) -> AnyElement {
-        let zip = into_zip(&path).map(|zip| {
-            let tab = Workspace::tab_target(&self.workspace);
-            DropPlace::folder(zip, Role::FavoriteZip, tab)
-                .key(format!("rail-zip:{}", path.display()))
-        });
-        rail_button(
-            ("rail-pin", ix),
-            path_icon(&path, theme::icon()),
-            label,
-            false,
-        )
-        .when_some(zip, TakesDrops::drop_target)
-        .on_mouse_down(
-            MouseButton::Right,
-            self.favorite_menu_on_click(path.clone()),
-        )
-        .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-            this.open_clicked(path.clone(), e.modifiers(), window, cx);
-        }))
-        .into_any_element()
     }
 
     /// The pinned list: pinned folders and files. None with Favorites hidden (#323), as in the
@@ -1119,7 +1061,24 @@ impl Sidebar {
             if file {
                 // A file (#348): its type's icon; a click opens it (`open_clicked`), and nothing
                 // is dropped into it, but into a zip (#1490).
-                out.push(self.rail_pin_file(ix, path, &label));
+                let zip = into_zip(&path).map(|zip| {
+                    let tab = Workspace::tab_target(&self.workspace);
+                    DropPlace::folder(zip, Role::FavoriteZip, tab)
+                        .key(format!("rail-zip:{}", path.display()))
+                });
+                out.push(
+                    rail_button(
+                        ("rail-pin", ix),
+                        path_icon(&path, theme::icon()),
+                        &label,
+                        false,
+                    )
+                    .when_some(zip, TakesDrops::drop_target)
+                    .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                        this.open_clicked(path.clone(), e.modifiers(), window, cx);
+                    }))
+                    .into_any_element(),
+                );
                 continue;
             }
             let here = current.as_deref() == Some(path.as_path());
@@ -1165,7 +1124,7 @@ impl Sidebar {
                 })
                 .child(glyph)
                 .into_any_element();
-            out.push(self.rail_folder(("rail-pin", ix), glyph, &label, path, (here, true), cx));
+            out.push(self.rail_folder(("rail-pin", ix), glyph, &label, path, here, cx));
         }
         out
     }
@@ -1248,8 +1207,7 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// The places under This PC: the drives, local and network, as their letters, and the Linux
-    /// distributions, phones and cloud folders as their icons.
+    /// The drives, local and network, as their letters.
     fn rail_drives(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let current = self.here(cx);
         let Some(view) = self.props.view.clone() else {
@@ -1257,48 +1215,38 @@ impl Sidebar {
         };
         // Named first, with the places and the names borrowed rather than copied on every frame:
         // drawing the buttons needs `cx` to itself.
-        let drives: Vec<(PathBuf, String, PlaceKind)> = {
+        let drives: Vec<(PathBuf, String)> = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             let names = &settings.place_names;
             view.read(cx)
                 .places
                 .iter()
-                // The places the full sidebar lists under This PC (a Linux distribution, a phone,
-                // a cloud folder as well as the drives, #2270), except the user folder, which
-                // the folders above have; not one taken off the sidebar on its own (#670).
+                // Not one taken off the sidebar on its own (#670).
                 .filter(|p| {
-                    super::sidebar::in_this_pc(p.kind, true)
-                        && !matches!(p.kind, PlaceKind::Folder(_))
-                        && !settings.is_place_hidden(&p.path)
+                    matches!(p.kind, PlaceKind::Drive { .. }) && !settings.is_place_hidden(&p.path)
                 })
                 .map(|place| {
                     let label = crate::place_names::place_label(names, place);
-                    (place.path.clone(), label, place.kind)
+                    (place.path.clone(), label)
                 })
                 .collect()
         };
         drives
             .into_iter()
             .enumerate()
-            .map(|(ix, (path, label, kind))| {
+            .map(|(ix, (path, label))| {
                 let here = current.as_deref() == Some(path.as_path());
-                let color = if here {
-                    theme::text()
-                } else {
-                    theme::text_muted()
-                };
-                // A drive is its letter; the others have no letter, so their icon.
-                let glyph = if matches!(kind, PlaceKind::Drive { .. }) {
-                    div()
-                        .text_size(theme::fs_12())
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color)
-                        .child(drive_letter(&path))
-                        .into_any_element()
-                } else {
-                    crate::assets::tinted(place_icon(kind), theme::icon(), color).into_any_element()
-                };
-                self.rail_folder(("rail-drive", ix), glyph, &label, path, (here, false), cx)
+                let letter = div()
+                    .text_size(theme::fs_12())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if here {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .child(drive_letter(&path))
+                    .into_any_element();
+                self.rail_folder(("rail-drive", ix), letter, &label, path, here, cx)
             })
             .collect()
     }

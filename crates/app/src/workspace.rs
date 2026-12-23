@@ -41,7 +41,7 @@ pub(crate) mod menuprefs;
 mod nav;
 mod pages;
 mod palette_overlay;
-mod panes;
+pub(crate) mod panes;
 pub(crate) mod pindrop;
 mod place_rename;
 mod rail;
@@ -57,7 +57,6 @@ mod shelf_view;
 mod sidebar;
 mod sidebar_edge;
 pub(crate) mod sidebar_keys;
-mod status_read;
 mod tab_rename;
 mod tabdrag;
 mod tabghost;
@@ -65,7 +64,7 @@ mod tabmove;
 mod tabs;
 mod tabstrip;
 mod title_bar;
-mod tooltips;
+pub(crate) mod tooltips;
 // The uninstaller is Windows-only (`crate::uninstall`).
 #[cfg(windows)]
 mod uninstall_page;
@@ -119,6 +118,10 @@ actions!(
         ToggleSyncBrowsing,
         /// Dual pane: mark what differs between the two folders (Ctrl+Shift+D).
         CompareFolders,
+        /// Splits the active pane in two, the new one on the right (no key by default).
+        SplitVertical,
+        /// Splits the active pane in two, the new one below (no key by default).
+        SplitHorizontal,
         /// Dual pane: select the items the comparison marked, in both panes.
         SelectDifferences,
         /// The saved workspaces panel.
@@ -128,9 +131,7 @@ actions!(
         /// The welcome page (`workspace/welcome.rs`), again, in a tab of its own.
         OpenSetupGuide,
         /// Shows Home in this tab (#878; no key by default, as in File Explorer).
-        GoHome,
-        /// Reads the active pane's status line out to a screen reader (#2206; no key by default).
-        ReadStatusLine
+        GoHome
     ]
 );
 
@@ -205,11 +206,12 @@ struct Pane {
 struct Tab {
     /// Stable identity across reorders.
     id: u64,
-    /// One pane normally, two in dual pane.
+    /// One pane normally, more when it was split.
     panes: Vec<Pane>,
     active_pane: usize,
-    /// Width fraction of the left pane.
-    ratio: f32,
+    /// How the panes are laid out: which of them were split side by side and which one above
+    /// the other, and the share each side takes (`panes::PaneLayout`).
+    layout: panes::PaneLayout,
     /// Pinned tabs sit at the top of the list (always a prefix of `Workspace::tabs`), look
     /// compact, and middle click, "Close other tabs" and "Close all tabs" leave them open.
     pinned: bool,
@@ -233,6 +235,13 @@ impl Tab {
         self.panes.len() > 1
     }
 
+    /// Split into exactly two panes: the split view's own tools (synchronized browsing, folder
+    /// comparison, Copy to the other side) are for it, and the shared preview for two side by
+    /// side.
+    const fn is_pair(&self) -> bool {
+        self.panes.len() == 2
+    }
+
     /// Whether pane `ix` stays on its folder: those of a pinned tab, but for the side it got by
     /// being split since. With the other side closed, that one is the pinned tab.
     fn keeps(&self, ix: usize) -> bool {
@@ -252,7 +261,7 @@ impl Tab {
             id: tabdrag::next_tab_id(),
             panes: vec![pane],
             active_pane: 0,
-            ratio: 0.5,
+            layout: panes::PaneLayout::single(),
             pinned: false,
             name: None,
             synced: false,
@@ -363,8 +372,8 @@ pub(crate) struct Dividers {
     /// The sidebar's dragged width (at 100%, 0 for the default) when the drag of its edge began:
     /// a drag that collapses it keeps that width for when it expands again (#772).
     sidebar_from: f32,
-    /// Dragging the divider between the panes.
-    panes: bool,
+    /// Dragging the divider between two panes: which split it moves (`None`: none).
+    pane_gutter: Option<Vec<bool>>,
 }
 
 /// The Ctrl+T palette over the window: the one open (and the window's subscription to it), and
@@ -408,6 +417,10 @@ pub(crate) fn allow_focus_loss() {
 const MENU_KEYS: &[&str] = &[
     "up", "down", "home", "end", "left", "right", "enter", "escape",
 ];
+
+/// Where the active tab's dividers were painted: the path of the split each moves, and the box
+/// it was drawn in.
+type PaneBoxes = Rc<std::cell::RefCell<Vec<(Vec<bool>, gpui::Bounds<gpui::Pixels>)>>>;
 
 pub(crate) struct Workspace {
     services: Services,
@@ -480,13 +493,17 @@ pub(crate) struct Workspace {
     /// notice.
     _redraw: Vec<Subscription>,
     last_viewport_width: gpui::Pixels,
+    /// The window's height at the last render: with the width, what tells whether a pane is wide
+    /// or tall enough to be split again.
+    last_viewport_height: gpui::Pixels,
+    /// Where the active tab's dividers were painted last frame, each with the path of the split
+    /// it moves: a divider's drag turns the pointer into its ratio with them.
+    pane_boxes: PaneBoxes,
     /// What the window's title was last set to: it follows the active tab, so it's kept per
     /// window, not per pane.
     window_title: String,
     /// The active tab's shared preview at the last render (split view with the preview on).
     shared_preview: Option<crate::explorer::SharedPreview>,
-    /// The panes drawn last frame ([`Self::sync_panes`]): one that isn't any more is told so.
-    panes_drawn: Vec<gpui::WeakEntity<Explorer>>,
     /// What the active tab showed last frame, as the place that takes the keyboard there (the
     /// page's, or the list's): when it gives way to another with the keyboard on it, the
     /// keyboard follows ([`Self::keys_follow_content`]).
@@ -510,8 +527,6 @@ pub(crate) struct Workspace {
     look_seen: u32,
     /// How this window's start is timed; handed to the pane its first frame shows.
     start_clock: StartClock,
-    /// What "Read status line" said last (`status_read.rs`).
-    status_said: status_read::StatusSaid,
 }
 
 impl Workspace {
@@ -524,18 +539,12 @@ impl Workspace {
         }
     }
 
-    /// Reads the places once for every pane of this window.
     pub(crate) fn reload_all_places(&self, cx: &App) {
-        crate::explorer::reload_places_of(self.places_targets(cx));
-    }
-
-    /// Where each pane of this window takes a list of places.
-    pub(crate) fn places_targets(&self, cx: &App) -> Vec<crate::explorer::PlacesTarget> {
-        self.tabs
-            .iter()
-            .flat_map(|tab| &tab.panes)
-            .map(|pane| pane.view.read(cx).places_target())
-            .collect()
+        for tab in &self.tabs {
+            for pane in &tab.panes {
+                pane.view.read(cx).reload_places();
+            }
+        }
     }
 }
 
@@ -632,32 +641,19 @@ impl Workspace {
         // On window activation, recheck visible network folders once. No polling; watchers cover the rest.
         let activation = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {
-                // Told after the window taking over was activated: none of Arke's is active
-                // when another program came in front, and the session is saved then (not when
-                // moving between Arke's own windows).
-                if cx.active_window().is_none() {
-                    crate::session_state::save_soon(cx);
-                }
                 return;
             }
             crate::session::activated(window.window_handle(), cx);
             crate::platform::sys::sync_ui_settings(cx);
-            // A package manager may have upgraded Arke while it ran in the background (#1920).
-            crate::update::landed_while_resident(cx);
             // "Follow Windows" accent: the system color may have just changed.
             this.sync_look(window, cx);
             this.recycle_refresh(cx);
-            // Windows' recent files and Quick Access's pins are read again only when they changed
-            // since they were (`recent_watch.rs`), not at every activation.
-            crate::recent_watch::start(&this.services, cx);
             this.home_refresh(cx);
             // A drive may have come or gone without a notice (#1782).
             crate::drive_check::check(&this.services.shell, cx);
             // A folder pinned to Quick Access in File Explorer shows up in the favorites (#45).
-            if crate::recent_watch::pins_unread(cx) {
-                let places = this.active_view().read(cx).places.to_vec();
-                crate::quick_access::refresh(&this.services.shell, places, cx);
-            }
+            let places = this.active_view().read(cx).places.to_vec();
+            crate::quick_access::refresh(&this.services.shell, places, cx);
             // Another program may have added or deleted files.
             this.refresh_disk_space(cx);
             // Shelf items may have been moved or deleted outside Arke.
@@ -691,9 +687,9 @@ impl Workspace {
                 | Stores::ADMIN_PROGRAMS,
             cx,
         );
-        // Remember window position and size as they change (in memory, `session_state.rs`).
-        let bounds = cx.observe_window_bounds(window, |_: &mut Self, window, cx| {
-            Self::remember_bounds(window, cx);
+        // Remember window position and size once moving or resizing settles.
+        let bounds = cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
+            this.remember_bounds(window, cx);
         });
         // The sidebar's state is its own; what it asks of the window comes as events.
         let this_ws = cx.entity().downgrade();
@@ -735,9 +731,10 @@ impl Workspace {
             edit: None,
             _redraw: redraw,
             last_viewport_width: crate::theme::scaled_px(1200.),
+            last_viewport_height: crate::theme::scaled_px(800.),
+            pane_boxes: Rc::default(),
             window_title: String::new(),
             shared_preview: None,
-            panes_drawn: Vec::new(),
             content_keys: None,
             _appearance: appearance,
             _activation: activation,
@@ -749,7 +746,6 @@ impl Workspace {
             session: session_save::SessionSave::new(bounds, cx),
             look_seen: theme::look(),
             start_clock: StartClock::for_window(started_at),
-            status_said: status_read::StatusSaid::default(),
         };
         let pane = this.make_pane(start_path, bench, started_at, window, cx);
         this.tabs.push(Tab::new(pane));
@@ -834,7 +830,7 @@ impl Workspace {
         let view = cx.new(|cx| {
             let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
             if let Some(known) = known {
-                explorer.set_places(known);
+                explorer.places = known;
             }
             explorer
         });

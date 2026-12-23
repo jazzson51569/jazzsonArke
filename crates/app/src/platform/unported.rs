@@ -49,22 +49,6 @@ impl VirtualDrop {
     pub(crate) fn extract(self, _stage: &Path, _progress: &OpProgress) -> Extraction {
         match self {}
     }
-
-    /// What tells the files' program how the drop or paste went.
-    pub(crate) fn feedback(&mut self) -> Option<Feedback> {
-        match *self {}
-    }
-}
-
-/// What tells the program a drop's or paste's virtual files came from how it went: never made
-/// here, as no such files are read.
-pub(crate) enum Feedback {}
-
-impl Feedback {
-    /// Tells the program its files were copied.
-    pub(crate) fn copied(self) {
-        match self {}
-    }
 }
 
 /// A ring of textures a video host draws frames into, as GPUI has it on Windows. Nothing draws
@@ -133,17 +117,6 @@ pub(crate) mod takeover {
     pub(crate) enum KeyHook {}
 
     impl KeyHook {
-        /// Never starts: no key skips a registration here.
-        pub(crate) fn start(_tx: flume::Sender<()>) -> Option<Self> {
-            None
-        }
-    }
-
-    /// What follows whether the "open the file manager" key skips the registration: nothing to
-    /// follow here.
-    pub(crate) enum DirectLaunchWatch {}
-
-    impl DirectLaunchWatch {
         /// Never starts: no key skips a registration here.
         pub(crate) fn start(_tx: flume::Sender<()>) -> Option<Self> {
             None

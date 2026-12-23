@@ -4014,14 +4014,12 @@ impl Window {
         // paint_range indices remain valid for reuse_paint on the next frame.
         // Search backwards to find the last Some entry, since reuse_paint may
         // have copied None slots from the previous frame. (Fixes #50456)
-        let painted = self
+        let focused_text_input = if let Some(mut input_handler) = self
             .next_frame
             .input_handlers
             .iter_mut()
             .rev()
-            .find_map(|h| h.take());
-        let focused_text_input = if let Some(mut input_handler) =
-            painted.or_else(|| self.take_unpainted_focused_input_handler())
+            .find_map(|h| h.take())
         {
             let accepts_text_input = input_handler.accepts_text_input(self, cx);
             self.platform_window.set_input_handler(input_handler);
@@ -6071,26 +6069,6 @@ impl Window {
         }
     }
 
-    /// Arke: the input handler of the field that still has the focus but registered none on the
-    /// frame just drawn, because the field wasn't painted on it. With no handler for a frame,
-    /// Windows turned the input method off, which committed what it was composing as the letters
-    /// typed, and on again with the next frame; where that happened as each key was composed, a
-    /// box took only Latin letters (D#2075). The handler is kept only while the focus is the
-    /// field's; focus anywhere else drops it, as before.
-    fn take_unpainted_focused_input_handler(&mut self) -> Option<PlatformInputHandler> {
-        let focus = self.focus?;
-        self.rendered_frame
-            .input_handlers
-            .iter_mut()
-            .rev()
-            .find(|handler| {
-                handler
-                    .as_ref()
-                    .is_some_and(|handler| handler.focus_id() == Some(focus))
-            })?
-            .take()
-    }
-
     /// Notifies native text services that the focused component's text changed.
     ///
     /// Text components should call this after application-driven edits, in addition
@@ -7763,18 +7741,8 @@ impl Window {
     }
 
     /// Debug representation of the last frame's accessibility information.
-    ///
-    /// Arke: `None` unless [`Self::set_a11y_debug_tree`] turned keeping it on before that frame.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
-    }
-
-    /// Arke: keeps a copy of each frame's accessibility tree for
-    /// [`Self::debug_a11y_tree_json`], from the next frame on. Off by default: the copy is a clone
-    /// of the whole tree every frame while an assistive technology is connected. The test
-    /// platform turns it on when it connects one (`simulate_window_a11y_activation`).
-    pub fn set_a11y_debug_tree(&mut self, enabled: bool) {
-        self.a11y.set_debug_tree(enabled);
     }
 
     /// Register a listener for an accessibility action on a specific node.
@@ -9502,40 +9470,6 @@ mod tests {
         cx.simulate_window_resize(handle, resized_size);
         cx.run_until_parked();
         assert_eq!(window_state(cx), (false, resized_size, resized_size));
-    }
-
-    /// Arke: the accessibility tree is copied for `debug_a11y_tree_json` only while asked for,
-    /// not on every frame a screen reader is connected.
-    #[gpui::test]
-    fn a11y_debug_tree_is_kept_only_when_asked(cx: &mut TestAppContext) {
-        let window = cx.add_window(|_, _| EmptyView);
-        // The frame after a screen reader connects builds the tree; draw past it.
-        let draw = |cx: &mut TestAppContext| {
-            for _ in 0..3 {
-                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
-                    .unwrap();
-            }
-        };
-        let kept = |cx: &mut TestAppContext| {
-            window
-                .update(cx, |_, window, _| window.debug_a11y_tree_json())
-                .unwrap()
-        };
-
-        // A screen reader connects: the tree is built and sent, but no copy is kept.
-        cx.test_window(window.into()).simulate_a11y_activation();
-        draw(cx);
-        assert_eq!(kept(cx), None);
-
-        // The test platform's own activation asks for the copy.
-        cx.simulate_window_a11y_activation(window.into());
-        draw(cx);
-        assert!(kept(cx).is_some());
-
-        window
-            .update(cx, |_, window, _| window.set_a11y_debug_tree(false))
-            .unwrap();
-        assert_eq!(kept(cx), None);
     }
 
     /// Platforms that stop requesting frames for idle windows (currently web)

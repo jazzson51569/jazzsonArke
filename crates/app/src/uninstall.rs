@@ -117,7 +117,7 @@ impl Machine {
                 .filter(|p| p.is_absolute())
         };
         let sandbox = std::env::var_os(SANDBOX_ENV).is_some();
-        let exe = crate::paths::own_exe().ok()?;
+        let exe = std::env::current_exe().ok()?;
         let appdata = env("APPDATA");
         // A shortcut that is missing or starts this exe is this copy's to remove.
         let ours = |link: PathBuf| {
@@ -595,6 +595,11 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             Outcome::Done(None)
         }
         Step::DeleteShortcut(_, path) => {
+            // The Startup entry is a folder shortcut or a scheduled task, whichever the settings
+            // chose (`follow_settings.rs`): both go, and the task's absence isn't a failure.
+            if let Step::DeleteShortcut(Shortcut::Startup, _) = &step {
+                let _ = crate::platform::windows::set_autostart_task(false);
+            }
             if !path.exists() {
                 return Outcome::Skipped(t!("uninstall.none").into_owned());
             }
@@ -688,7 +693,7 @@ fn wait_for_exit(pid: u32) {
 }
 
 /// A message box from this windowless process. Returns whether the user chose Yes (or OK).
-pub(crate) fn message_box(text: &str, ask: bool, warning: bool) -> bool {
+fn message_box(text: &str, ask: bool, warning: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         IDOK, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
         MB_YESNO, MessageBoxW,
@@ -783,7 +788,7 @@ pub(crate) fn start_from_app(keep_settings: bool) -> std::io::Result<()> {
     if cfg!(test) {
         return Err(std::io::Error::other("tests never remove Arke"));
     }
-    let exe = crate::paths::own_exe()?;
+    let exe = std::env::current_exe()?;
     if crate::update::installed_by_setup()
         && let Some(dir) = exe.parent()
     {

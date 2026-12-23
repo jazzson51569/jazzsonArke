@@ -655,9 +655,6 @@ fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
                 |st| {
                     st.global_search = true;
                     st.search_network = vec![PathBuf::from(r"\\nas\share")];
-                    // The list's own folder sizes read the share's folders in the background
-                    // whenever they get to it; only what the search reads is counted below.
-                    st.folder_sizes = false;
                 },
                 cx,
             );
@@ -673,10 +670,7 @@ fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    // A walk of the share lists its subfolder; the list showing the share itself may list the
-    // share again whenever it refreshes, which says nothing about the search.
-    let team = Path::new(r"\\nas\share\team");
-    let listed = fs.listings_of(team);
+    let listed = fs.read_dir_calls();
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("invoice");
     cx.update(|window, cx| {
@@ -689,11 +683,7 @@ fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
     wait_until_ticking(cx, &view, "content match from the index", |v| {
         final_hits(v) == [r"team\memo.txt"]
     });
-    assert_eq!(
-        fs.listings_of(team),
-        listed,
-        "the share wasn't walked again"
-    );
+    assert_eq!(fs.read_dir_calls(), listed, "the share wasn't walked again");
 }
 
 #[gpui::test]
@@ -749,7 +739,7 @@ fn whole_computer_search_includes_chosen_network_locations(cx: &mut TestAppConte
         {
             break;
         }
-        let count = global.update(cx, |g, _| g.status.count);
+        let count = global.update(cx, |g, _| g.total_count());
         assert!(Instant::now() < deadline, "not found: {hits:?} {count:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -887,10 +877,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};
     use arke_core::index_query::Facet;
     let fs = FakeFs::new();
-    fs.insert_dir(
-        r"C:\k",
-        vec![dir("old"), file("a.jpg", 1), file("memo.txt", 1)],
-    );
+    fs.insert_dir(r"C:\k", vec![file("a.jpg", 1), file("memo.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\k");
     wait_until(cx, &view, "load", loaded(r"C:\k"));
     cx.dispatch_action(FocusFilter);
@@ -931,10 +918,6 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(view.update(cx, |v, _| v.query.clone()), r#"content:"""#);
     assert!(!state(cx).0, "focus is back in the box");
-    // Nothing to look for yet: the list stays as it was, folders too (#2353).
-    wait_until(cx, &view, "the whole folder", |v| {
-        view_names(v) == ["old", "a.jpg", "memo.txt"]
-    });
     cx.simulate_input("memo");
     assert_eq!(view.update(cx, |v, _| v.query.clone()), r#"content:"memo""#);
 

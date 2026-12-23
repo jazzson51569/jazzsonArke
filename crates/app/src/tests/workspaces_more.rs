@@ -219,6 +219,7 @@ fn expanded_folders_that_cannot_come_back_are_dropped(cx: &mut TestAppContext) {
         panes: vec![p(r"C:\t")],
         active_pane: 0,
         ratio: 0.5,
+        layout: None,
         pinned: false,
         name: None,
         synced: false,

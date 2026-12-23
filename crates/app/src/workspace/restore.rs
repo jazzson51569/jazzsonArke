@@ -129,17 +129,11 @@ impl Workspace {
                 self.insert_tab(first.clone(), at, false, window, cx)
             };
             next = tab_ix + 1;
-            if let Some(second) = saved.panes.get(1) {
-                self.split(tab_ix, second.clone(), window, cx);
-                if let Some(tab) = self.tabs.get_mut(tab_ix) {
-                    tab.active_pane = saved.active_pane.min(1);
-                    tab.ratio = saved.ratio.clamp(0.2, 0.8);
-                }
-            }
+            self.restore_saved_panes(tab_ix, saved, window, cx);
             if let Some(tab) = self.tabs.get_mut(tab_ix) {
                 tab.pinned = saved.pinned;
                 tab.name = saved.name.clone().filter(|_| saved.pinned);
-                tab.synced = saved.synced && tab.is_split();
+                tab.synced = saved.synced && tab.is_pair();
             }
             ids.push(self.tabs.get(tab_ix).map(|t| t.id));
             if saved.home {
@@ -187,10 +181,7 @@ impl Workspace {
         let startup = std::mem::replace(&mut self.startup, Startup::Done);
         let start = crate::update::start_location(store.settings.start_location);
         crate::update::start_handled();
-        // The last session, as read with the settings: a copy, so nothing holds it while the tabs
-        // open (they save themselves into it).
-        let last = store.state.get().clone();
-        if let Some(place) = self.place_from_settings(startup, start, &store.settings, &last, cx) {
+        if let Some(place) = self.place_from_settings(startup, start, &store.settings, cx) {
             crate::window_place::move_to_place(window, place, cx);
         }
         if startup == Startup::AroundAsked {
@@ -201,13 +192,13 @@ impl Workspace {
             }
             if start != crate::settings::StartLocation::LastSession {
                 // Only the pinned tabs come back, in front of the folder asked for.
-                let pinned = last.last_pinned_tabs();
+                let pinned = store.settings.last_pinned_tabs();
                 if !pinned.tabs.is_empty() {
                     self.restore_session_before(&pinned, window, cx);
                 }
                 return;
             }
-            let others = last.last_windows();
+            let others = store.settings.last_windows();
             let single_window = store.settings.single_window;
             if others.is_empty() {
                 return;
@@ -230,7 +221,7 @@ impl Workspace {
         // of the session, and another open window has them already.
         let mut pinned = None;
         if start != crate::settings::StartLocation::LastSession && !other_explorer_windows(cx) {
-            pinned = Some(last.last_pinned_tabs()).filter(|s| !s.tabs.is_empty());
+            pinned = Some(store.settings.last_pinned_tabs()).filter(|s| !s.tabs.is_empty());
         }
         match start {
             crate::settings::StartLocation::Home => {}
@@ -249,7 +240,7 @@ impl Workspace {
                     return;
                 }
                 // This window takes the first in the taskbar; the others open beside it (#1730).
-                let others = last.last_windows();
+                let others = store.settings.last_windows();
                 let took = crate::settings::SessionWindow::first_in_taskbar(&others);
                 let Some(first) = others.get(took).and_then(|w| w.first_folder()).cloned() else {
                     return;
@@ -284,7 +275,6 @@ impl Workspace {
         startup: Startup,
         start: crate::settings::StartLocation,
         settings: &crate::settings::Settings,
-        last: &crate::session_state::SessionState,
         cx: &App,
     ) -> Option<crate::settings::WindowPlace> {
         if other_explorer_windows(cx) {
@@ -294,16 +284,19 @@ impl Workspace {
         // first in the taskbar (`start_from_settings`).
         let takes_tabs = start == crate::settings::StartLocation::LastSession
             && (startup == Startup::Default || settings.single_window);
-        let windows = last.last_windows();
+        let windows = settings.last_windows();
         let took = if startup == Startup::Default {
             crate::settings::SessionWindow::first_in_taskbar(&windows)
         } else {
             0
         };
         let front = windows.into_iter().nth(took).filter(|_| takes_tabs);
-        front
-            .and_then(|w| w.place)
-            .or_else(|| last.window.clone().filter(|_| self.opened_before_settings))
+        front.and_then(|w| w.place).or_else(|| {
+            settings
+                .window
+                .clone()
+                .filter(|_| self.opened_before_settings)
+        })
     }
 
     /// [`Self::place_from_settings`] for a window opened on a folder (`asked`) or not.
@@ -313,7 +306,6 @@ impl Workspace {
         asked: bool,
         start: crate::settings::StartLocation,
         settings: &crate::settings::Settings,
-        last: &crate::session_state::SessionState,
         cx: &App,
     ) -> Option<crate::settings::WindowPlace> {
         let startup = if asked {
@@ -321,7 +313,7 @@ impl Workspace {
         } else {
             Startup::Default
         };
-        self.place_from_settings(startup, start, settings, last, cx)
+        self.place_from_settings(startup, start, settings, cx)
     }
 
     /// The first window, opened on a folder before the settings were read: once they are, the last

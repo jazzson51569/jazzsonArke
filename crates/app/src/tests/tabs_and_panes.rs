@@ -401,6 +401,52 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
     });
 }
 
+/// Closing every pane but one and splitting again: the panes left keep the room the closed ones
+/// had, and the split buttons work (they did nothing while a closed pane's number stayed in the
+/// layout, drawn as a blank pane, #1371).
+#[gpui::test]
+fn a_tab_closed_back_to_one_pane_splits_again(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two")]);
+    fs.insert_many(r"C:\t\one", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t\one");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load", loaded(r"C:\t\one"));
+
+    // Four panes: one beside the first, one under each of the two on the right.
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::SplitPane { below: false }));
+    cx.run_until_parked();
+    for ix in [1, 2] {
+        let pane = ws.update(cx, |ws, _| ws.pane_views()[ix].clone());
+        pane.update(cx, |_, cx| cx.emit(ExplorerEvent::SplitPane { below: true }));
+        cx.run_until_parked();
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 4);
+
+    // The ✕ in a pane's header closes that pane: three times, the last one leaves a single pane,
+    // as wide as the tab.
+    for left in [3, 2, 1] {
+        assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), left + 1);
+        let pane = ws.update(cx, |ws, _| ws.pane_views()[left].clone());
+        pane.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        cx.run_until_parked();
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 1);
+
+    // Splitting it again, left and right, works: two panes, both of the folder.
+    let only = ws.update(cx, |ws, _| ws.active_view().clone());
+    only.update(cx, |_, cx| cx.emit(ExplorerEvent::SplitPane { below: false }));
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.pane_views().len(), 2);
+        assert_eq!(ws.active_pane(), 1);
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(PathBuf::from(r"C:\t\one"))]
+        );
+    });
+}
+
 /// Ctrl+Shift+T reopens closed tabs in their old position; duplicate tab; close other tabs.
 #[gpui::test]
 fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {

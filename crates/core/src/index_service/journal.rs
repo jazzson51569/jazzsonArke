@@ -10,7 +10,7 @@ use super::{
     Shared, Start,
 };
 use crate::index::RootFailure;
-use crate::journal::{Cursor, Journal, JournalEvent};
+use crate::journal::{Change, Cursor, Journal, JournalEvent};
 
 /// Wait before rebuilding after a journal gap that came back `repeats` times lately.
 pub(super) fn gap_wait(repeats: usize) -> Duration {
@@ -30,19 +30,7 @@ impl Shared {
             .opts
             .roots
             .iter()
-            .map(|root| {
-                let journal = self.opts.journal.as_ref()?;
-                log::debug!(
-                    "global search: asking the journal position of {}",
-                    root.display()
-                );
-                let cursor = journal.cursor(root);
-                log::debug!(
-                    "global search: journal position of {}: {cursor:?}",
-                    root.display()
-                );
-                cursor
-            })
+            .map(|root| self.opts.journal.as_ref().and_then(|j| j.cursor(root)))
             .collect();
         *self.journaled.lock() = now.iter().map(Option::is_some).collect();
         // Silent otherwise: such a root is watched, and changes made while Arke was closed are
@@ -166,11 +154,7 @@ impl Shared {
         let root = self.opts.roots.get(i).cloned().unwrap_or_default();
         let weak = Arc::downgrade(self);
         let caught_up = AtomicBool::new(false);
-        log::debug!(
-            "global search: following the journal of {} from {cursor:?}",
-            root.display()
-        );
-        let followed = journal.follow(
+        journal.follow(
             &root,
             cursor,
             Box::new(move |event| {
@@ -178,15 +162,7 @@ impl Shared {
                     shared.on_journal(i, event, &caught_up);
                 }
             }),
-        );
-        log::debug!(
-            "global search: following {}: {}",
-            root.display(),
-            followed
-                .as_ref()
-                .map_or_else(ToString::to_string, |_| "started".into())
-        );
-        followed
+        )
     }
 
     /// The index service went away (stopped, or being updated): once it's back, root `i` is
@@ -235,7 +211,11 @@ impl Shared {
         }
         match event {
             JournalEvent::Changed { changes, cursor } => {
-                self.enqueue_journal(changes);
+                self.enqueue(
+                    changes
+                        .into_iter()
+                        .map(|Change { path, moved_in }| (path, moved_in)),
+                );
                 // Queue first, then record the position, so a checkpoint sees pending work and
                 // the positions the drain counts as applied never cover a change not queued yet.
                 if let Some(slot) = self.latest.lock().get_mut(root) {
@@ -247,13 +227,6 @@ impl Shared {
                     *slot = true;
                 }
                 if !caught_up.swap(true, Ordering::Relaxed) {
-                    log::debug!(
-                        "global search: caught up with the journal of {}",
-                        self.opts
-                            .roots
-                            .get(root)
-                            .map_or_default(|r| r.display().to_string())
-                    );
                     self.live.fetch_add(1, Ordering::Relaxed);
                     (self.on_change)();
                 }

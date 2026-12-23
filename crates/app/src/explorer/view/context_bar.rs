@@ -287,6 +287,11 @@ impl Explorer {
         if !self.search.mode && !self.selection.is_empty() {
             let mut items: Vec<Item> = self.selection_acts().map(Act::item).collect();
             items.dedup();
+            // The new folder button is the folder's, not the selection's: it stays while
+            // something is selected, after the selection's own.
+            if self.new_folder_shown() {
+                items.push(Item::NewFolder);
+            }
             return items;
         }
         let (paste, new_folder) = self.folder_buttons();
@@ -294,6 +299,28 @@ impl Explorer {
             .into_iter()
             .filter_map(|(drawn, item)| drawn.then_some(item))
             .collect()
+    }
+
+    /// The new folder button is drawn in the pane row now: the folder takes new items, and the
+    /// user hasn't hidden it. It never folds and stays while something is selected.
+    pub(in crate::explorer) fn new_folder_shown(&self) -> bool {
+        self.folder_buttons().1 && self.display.bar.shows(Item::NewFolder)
+    }
+
+    /// The folder's new folder button. Regular, not accent: new folder isn't common enough to be
+    /// the loudest thing on screen.
+    fn new_folder_button(compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        action_button(
+            "new-folder",
+            Icon::FolderPlus,
+            t!("ctx.new_folder"),
+            Tone::Normal,
+            compact,
+            cx.listener(|this, _: &ClickEvent, w, cx| {
+                this.new_folder(&NewFolder, w, cx);
+            }),
+        )
+        .into_any_element()
     }
 
     /// The folder's info that never folds: the comparison's chip, paste and new folder (in the
@@ -324,16 +351,7 @@ impl Explorer {
                 // thing on screen.
                 Item::NewFolder if can_new => buttons.push(self.bar_item(
                     Item::NewFolder,
-                    action_button(
-                        "new-folder",
-                        Icon::FolderPlus,
-                        t!("ctx.new_folder"),
-                        Tone::Normal,
-                        compact,
-                        cx.listener(|this, _: &ClickEvent, w, cx| {
-                            this.new_folder(&NewFolder, w, cx);
-                        }),
-                    ),
+                    Self::new_folder_button(compact, cx),
                     cx,
                 )),
                 _ => {}
@@ -404,14 +422,28 @@ impl Explorer {
                     let preview = preview_button(self.display.preview_pane, cx);
                     tools.push(self.bar_item(Item::Preview, preview, cx));
                 }
-                Item::Split if shown => {
-                    let split = split_button(
-                        self.pane.split,
-                        cx.listener(|_, _: &ClickEvent, _, cx| {
-                            cx.emit(ExplorerEvent::ToggleSplit);
-                        }),
-                    );
-                    tools.push(self.bar_item(Item::Split, split, cx));
+                // Only the pane in use shows them: a press in another pane would make that one the
+                // active pane first, so splitting from its bar would split the pane the button
+                // happened to be in. Shown here alone, "Split" always means the pane that has the
+                // focus. In a tab of one pane there is no split to close: the two buttons that
+                // divide it, left and right or one above the other, are its way of being split.
+                Item::Split if shown && self.pane.active => {
+                    if self.pane.split {
+                        tools.push(self.bar_item(Item::Split, close_pane_button(cx), cx));
+                    }
+                    // They go quiet at the tab's last pane, or without room for two.
+                    tools.push(split_side_button(
+                        false,
+                        self.pane.can_split[0],
+                        self.pane.full,
+                        cx,
+                    ));
+                    tools.push(split_side_button(
+                        true,
+                        self.pane.can_split[1],
+                        self.pane.full,
+                        cx,
+                    ));
                 }
                 _ => {}
             }
@@ -556,13 +588,17 @@ impl Explorer {
                 row = row.child(self.bar_item(*item, button, cx));
             }
         }
-        Self::bar_space(
-            row
-                // The buttons that didn't fit, in the selection's menu.
-                .when(layout.more(), |d| d.child(more_button("sel-more", cx))),
-            cx,
-        )
-        .into_any_element()
+        // The buttons that didn't fit, in the selection's menu.
+        if layout.more() {
+            row = row.child(more_button("sel-more", cx));
+        }
+        // The folder's own button, after the selection's: it stays whether or not anything is
+        // selected, and never folds.
+        if self.new_folder_shown() {
+            let button = Self::new_folder_button(true, cx);
+            row = row.child(self.bar_item(Item::NewFolder, button, cx));
+        }
+        Self::bar_space(row, cx).into_any_element()
     }
 
     /// The selection's buttons in the order they move into "⋯" ([`hide_order`]): of items in an
@@ -700,6 +736,12 @@ impl Explorer {
             buttons,
             labels: f32::from(labels),
             more: f32::from(theme::h_ctl_sm()),
+            // The new folder button drawn after them, as wide as any icon button.
+            fixed: if self.new_folder_shown() {
+                f32::from(icon_button)
+            } else {
+                0.
+            },
             gap: f32::from(theme::s_4()),
         }
     }
@@ -735,9 +777,15 @@ impl Explorer {
         } else {
             px(0.)
         };
-        // The preview and split toggles, which never fold, unless hidden.
+        // The preview toggle, which never folds, unless hidden; and in the pane in use, the two
+        // buttons that split it again and the toggle that closes it.
+        let splitting = u8::from(bar.shows(Item::Split) && self.pane.active);
         let fixed = toggle
-            * f32::from(u8::from(bar.shows(Item::Preview)) + u8::from(bar.shows(Item::Split)));
+            * f32::from(
+                u8::from(bar.shows(Item::Preview))
+                    + 2 * splitting
+                    + u8::from(splitting == 1 && self.pane.split),
+            );
         // The view options button: padding, the view's icon, a gap and the chevron.
         let view = theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm();
         let parts = RowParts {
@@ -766,8 +814,6 @@ impl Explorer {
         };
         let path = self.path_bar.slot.get();
         if path <= px(0.) {
-            self.path_bar.set_ahead(None);
-            self.row_slots.drawn.set(None);
             let needs = if self.pane.split { 600. } else { 720. };
             let room = if selecting && self.measured.paper_width < theme::scaled_px(needs) {
                 0.
@@ -781,28 +827,6 @@ impl Explorer {
         let room = path + info + tools;
         let share = self.path_bar_share();
         let layout = fold::row_layout(room, share, &parts);
-        // What the path bar gets in this frame: the measured slot moved by what the info and the
-        // tools take now against what they took when it was measured. The measured width alone
-        // is a frame late whenever the info changes (going up selects the folder left), and
-        // the levels of a long path folded for the old width in that frame (#2129). A squeezed
-        // row isn't predicted: its slot is the pane's own minimum.
-        let ahead = if layout.squeezed {
-            self.row_slots.drawn.set(None);
-            None
-        } else {
-            let (info_w, tools_w) = parts.widths(&layout);
-            let now = info_w.ceil() + tools_w.ceil();
-            // What is left of the room the three shared last frame, as measured, once the info
-            // and the tools take what they take now. Not moved by an estimate of what they took
-            // before: that one's rounding and what the estimate leaves out moved the levels a
-            // step at some widths. Not predicted after a squeezed frame, whose slot wasn't the
-            // room's remainder.
-            self.row_slots
-                .drawn
-                .replace(Some(now))
-                .map(|_| px((room - now).max(0.)))
-        };
-        self.path_bar.set_ahead(ahead);
         // Once per change: the row draws on every hover.
         let seen = (path, info, tools, share, layout);
         if log::log_enabled!(target: "arke::fold", log::Level::Debug)
@@ -875,17 +899,22 @@ impl Explorer {
     }
 
     /// The selection in a narrow pane: "⋯" alone, which opens the selection's context menu under
-    /// it: open, cut, copy, rename, delete, copy or move to the other side are all there.
+    /// it: open, cut, copy, rename, delete, copy or move to the other side are all there. New
+    /// folder stays beside it, the folder's own button.
     fn render_folded_selection(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let mut row = div()
             .debug_selector(|| "selection-actions".to_owned())
             .relative()
             .child(self.info_probe())
             .flex()
             .flex_none()
             .items_center()
-            .child(more_button("sel-more", cx))
-            .into_any_element()
+            .child(more_button("sel-more", cx));
+        if self.new_folder_shown() {
+            let button = Self::new_folder_button(true, cx);
+            row = row.child(self.bar_item(Item::NewFolder, button, cx));
+        }
+        row.into_any_element()
     }
 
     /// The other pane's folder, when copying or moving there makes sense: split view with the other
@@ -1057,11 +1086,7 @@ impl Explorer {
             }
         }
         if self.pending.is_some() {
-            // A folder slow to open says why instead, when its place knows (`held_up.rs`).
-            parts.push(
-                self.held_up_text()
-                    .unwrap_or_else(|| t!("info.loading").into_owned()),
-            );
+            parts.push(t!("info.loading").into_owned());
         }
         parts
     }
@@ -1183,7 +1208,7 @@ fn slot_probe(slot: &super::super::path_bar::SlotWidth) -> impl IntoElement + us
     gpui::canvas(
         move |b, window, _| {
             if slot.replace(b.size.width) != b.size.width {
-                crate::redraw::after_this_frame(window);
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, (), _, _| {},
@@ -1249,27 +1274,60 @@ fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + us
 }
 
 /// Split / unsplit.
-fn split_button(
-    split: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let label = if split {
-        t!("ctx.split_off")
+/// Closes this pane, the tab's other panes staying open. An `✕`, not the two-box icon the tab
+/// was split with: closing reads as closing, which the old toggle did not.
+fn close_pane_button(cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
+    use crate::components::{IconButton, IconButtonSize};
+    let label = t!("ctx.split_off");
+    IconButton::new("pane-close", Icon::Close, label.clone())
+        .size(IconButtonSize::Medium)
+        .quiet()
+        .into_div()
+        // One id in both states, so the keyboard stays on it.
+        .toolbar_button("pane-close", cx.listener(|_, _: &ClickEvent, _, cx| {
+            cx.emit(ExplorerEvent::ToggleSplit);
+        }))
+        .tooltip_below(label.to_string())
+}
+
+/// Split this pane again, the new one on the right (`below`: under it instead). Greyed out and
+/// inert when the tab holds all the panes it may, or this one has no room for two.
+fn split_side_button(
+    below: bool,
+    room: bool,
+    full: bool,
+    cx: &mut Context<Explorer>,
+) -> AnyElement {
+    use crate::components::{IconButton, IconButtonSize};
+    let (id, icon, label) = if below {
+        ("split-below", Icon::SplitHorizontal, t!("ctx.split_below"))
     } else {
-        t!("ctx.split_on")
+        ("split-right", Icon::SplitVertical, t!("ctx.split_on"))
     };
-    crate::components::Toggle::new(
-        // Different ids per state so the old tooltip ("Split into two panes") doesn't linger
-        // after the click.
-        if split { "toggle-split-off" } else { "toggle-split" },
-        Icon::Split,
-        label.clone(),
-        split,
-    )
-    .into_div()
-    // One id in both states, so the keyboard stays on it.
-    .toolbar_button("toggle-split", on_click)
-    .tooltip_below(label)
+    let tip = if full {
+        t!("ctx.split_full").into_owned()
+    } else if !room {
+        t!("ctx.split_no_room").into_owned()
+    } else {
+        label.to_string()
+    };
+    IconButton::new(id, icon, label)
+        .size(IconButtonSize::Medium)
+        .quiet()
+        .disabled(!room || full)
+        .into_div()
+        // A click runs even while disabled: the button says why in its tooltip instead.
+        .toolbar_button(
+            id,
+            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                if !room || full {
+                    return;
+                }
+                cx.emit(ExplorerEvent::SplitPane { below });
+            }),
+        )
+        .tooltip_below(tip)
+        .into_any_element()
 }
 
 /// Split view "Copy to/Move to the other side": thin accent outline naming the destination.

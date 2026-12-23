@@ -287,10 +287,10 @@ pub(crate) fn changes(events: Vec<Event>, resolver: &mut Resolver) -> Result<Vec
         } else {
             folder.join(name)
         };
-        out.push(Change::at(
+        out.push(Change {
             path,
-            mask & libc::FAN_ONDIR != 0 && mask & libc::FAN_MOVED_TO != 0,
-        ));
+            moved_in: mask & libc::FAN_ONDIR != 0 && mask & libc::FAN_MOVED_TO != 0,
+        });
     }
     Ok(out)
 }

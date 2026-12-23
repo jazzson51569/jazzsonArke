@@ -50,7 +50,7 @@ impl Explorer {
                         *space = known;
                     }
                 }
-                self.set_places(places.into());
+                self.places = places.into();
                 self.refresh_network_space();
                 self.refresh_locked_drives();
                 self.folder_view_on_places(cx);
@@ -134,18 +134,12 @@ impl Explorer {
                 path,
                 folder,
             } => self.archive_opens(generation, path, folder, cx),
-            AppEvent::ShortcutTarget {
-                from,
-                target,
-                token,
-            } => {
+            AppEvent::ShortcutTarget { target, token } => {
                 // Not when another folder was opened while a slow server answered.
                 if self.retry_token == token {
                     if !self.shortcut_targets.contains(&target) {
                         self.shortcut_targets.push(target.clone());
                     }
-                    self.shortcut_origins.retain(|(f, _)| *f != from);
-                    self.shortcut_origins.push((from, target.clone()));
                     self.navigate(target, NavKind::New, cx);
                 }
             }
@@ -161,7 +155,6 @@ impl Explorer {
                 self.handle_cloud_scan(dir, version, scan, cx);
             }
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
-            AppEvent::CloudPinned(paths) => self.cloud_pinned(&paths),
             AppEvent::CloudItems {
                 dir,
                 checked,
@@ -250,8 +243,7 @@ impl Explorer {
             | AppEvent::PreviewMedia { .. }
             | AppEvent::PreviewImages { .. }
             | AppEvent::PreviewFolderTotal { .. }
-            | AppEvent::ZoomImage { .. }
-            | AppEvent::ZoomSvg { .. }) => self.preview_result(event, cx),
+            | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
             AppEvent::PathFolders {
                 request,
                 dir,
@@ -856,11 +848,7 @@ impl Explorer {
         let token = self.retry_token;
         spawn_thread("folder-shortcut", move || {
             if let Some((target, _)) = shell.shortcut_target(&lnk) {
-                let _ = tx.send(AppEvent::ShortcutTarget {
-                    from: path,
-                    target,
-                    token,
-                });
+                let _ = tx.send(AppEvent::ShortcutTarget { target, token });
             } else if let Err(error) = shell.open(&lnk, None) {
                 let _ = tx.send(AppEvent::OpenFailed { path: lnk, error });
             }

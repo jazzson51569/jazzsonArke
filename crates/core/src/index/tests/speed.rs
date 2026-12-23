@@ -51,7 +51,9 @@ fn folder_size_speed() {
     );
     let build_time = t.elapsed();
     let t = std::time::Instant::now();
-    let sizes = index.child_dir_sizes(&root, None, &cancel).unwrap();
+    let sizes = index
+        .child_dir_sizes(&root, &Overlay::default(), &cancel)
+        .unwrap();
     let index_time = t.elapsed();
     let from_index: u64 = sizes.iter().map(|c| c.size.bytes).sum();
     assert_eq!(from_index, walked);
@@ -76,7 +78,7 @@ fn folder_size_speed() {
     }
     let t = std::time::Instant::now();
     let sizes = big
-        .child_dir_sizes(Path::new(r"C:\"), None, &cancel)
+        .child_dir_sizes(Path::new(r"C:\"), &Overlay::default(), &cancel)
         .unwrap();
     println!(
         "{} items: {} subfolders of C:\\ in {:?}",
@@ -87,7 +89,7 @@ fn folder_size_speed() {
     // What the Properties window asks for a whole drive: categories and space on disk too.
     let t = std::time::Instant::now();
     let (_, usage) = big
-        .usage_below(Path::new(r"C:\"), None, 4096, &cancel)
+        .usage_below(Path::new(r"C:\"), &Overlay::default(), 4096, &cancel)
         .unwrap();
     println!(
         "{} items: Properties usage of C:\\ ({} folders inside) in {:?}",
@@ -455,7 +457,7 @@ fn children_of_speed() {
     }
 }
 
-/// Folding 100k changes into a 4M-item index, what replaces a full rebuild when the delta
+/// Folding 100k changes into a 4M-item index, what replaces a full rebuild when the overlay
 /// fills up (`cargo test --release -p arke-core -- --ignored --nocapture merge_speed`).
 #[test]
 #[ignore = "benchmark; run manually"]
@@ -486,6 +488,7 @@ fn merge_speed() {
             0,
         );
     }
+    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -494,7 +497,6 @@ fn merge_speed() {
         size: 7,
         modified: 0,
     };
-    let mut changes: Changes = Vec::with_capacity(100_000);
     for i in 0..100_000u32 {
         let path = PathBuf::from(format!(r"C:\dir{:04}\file_{i:07}.txt", i % 4000));
         // Half changed in place, a quarter deleted, a quarter new.
@@ -502,30 +504,22 @@ fn merge_speed() {
             0 | 1 => Some(seen),
             2 => None,
             _ => {
-                changes.push((
+                overlay.record(
                     PathBuf::from(format!(r"C:\dir{:04}\new_{i:07}.txt", i % 4000)),
                     Some(seen),
-                ));
+                );
                 continue;
             }
         };
-        changes.push((path, seen));
+        overlay.record(path, seen);
     }
     let t = std::time::Instant::now();
-    let (index, delta) = with_changes(index, &changes);
-    println!("recorded {} changes: {:?}", changes.len(), t.elapsed());
-    let t = std::time::Instant::now();
     let merged = index
-        .merged(
-            Some(&delta),
-            None,
-            &BuildRules::default(),
-            &AtomicBool::new(false),
-        )
+        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
         .unwrap();
     println!(
         "merged {} changes into {} items: {:?} ({} items after, {} unplaced)",
-        changes.len(),
+        overlay.len(),
         index.len(),
         t.elapsed(),
         merged.index.len(),

@@ -1,9 +1,8 @@
 //! Settings › Context menu: the names of Arke's own menu entries, as the menu names them (the
 //! box of hidden entries of `menu_editor.rs` shows them), and the extra "Open with" programs.
 //!
-//! The rows of the "Open with" programs are a list, one Tab stop that the arrows go along (#2013):
-//! Delete removes the row the keyboard is on, as its Remove button does, and the keyboard goes on
-//! to the next row (#836).
+//! The rows of the "Open with" programs are Tab stops (#836): Delete removes the row the keyboard
+//! is on, as its Remove button does, and the keyboard goes on to the next row.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,6 +17,7 @@ use rust_i18n::t;
 use super::settings_panel::{Browse, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::keynav::KeyStop as _;
 use crate::settings::{Settings, SettingsStore};
 use crate::text_input::TextInput;
 use crate::theme;
@@ -63,43 +63,35 @@ fn program_keys(s: &Settings) -> Vec<String> {
 }
 
 /// The keyboard on the programs' rows (#836), kept by the Settings page: each row's focus by its
-/// key, so the keyboard goes on to the next row after Delete, and the row the keyboard was last
-/// on: the rows are one Tab stop, the arrows go along them, as every list of rows in Settings
-/// (`keynav::list_stop`).
+/// key, so the keyboard goes on to the next row after Delete.
 #[derive(Clone, Default)]
 pub(in crate::workspace) struct RowKeys {
     focus: Rc<RefCell<HashMap<String, FocusHandle>>>,
-    last: Rc<RefCell<Option<String>>>,
 }
 
 impl RowKeys {
-    /// The focus of each row drawn now (its `keys`), the one Tab stops at among them. Rows no
+    /// The focus of each row drawn now (its `keys`): the one it had, or a new Tab stop. Rows no
     /// longer drawn let theirs go.
-    fn handles(&self, keys: &[String], window: &Window, cx: &mut App) -> Rc<[FocusHandle]> {
-        let mut handles: Vec<FocusHandle> = {
-            let mut focus = self.focus.borrow_mut();
-            focus.retain(|key, _| keys.contains(key));
-            keys.iter()
-                .map(|key| {
-                    focus
-                        .entry(key.clone())
-                        .or_insert_with(|| cx.focus_handle().tab_index(0))
-                        .clone()
-                })
-                .collect()
-        };
-        let mut last = self.last.borrow_mut();
-        crate::keynav::list_stop(keys, &mut handles, &mut last, window, cx);
-        handles.into()
+    fn handles(&self, keys: &[String], cx: &mut App) -> Vec<FocusHandle> {
+        let mut focus = self.focus.borrow_mut();
+        focus.retain(|key, _| keys.contains(key));
+        keys.iter()
+            .map(|key| {
+                focus
+                    .entry(key.clone())
+                    .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
+                    .clone()
+            })
+            .collect()
     }
 }
 
-/// `row`, row `at` of the programs' list whose rows' focus are `stops`, read by screen readers as
-/// an item named `name`. `page`: where the keyboard goes when the last row is removed.
+/// `row` as a row the keyboard stops on (see the module docs), read by screen readers as an item
+/// named `name`. `page`: where the keyboard goes when the last row is removed.
 fn keyed_row(
     row: gpui::Stateful<gpui::Div>,
     (key, name): (&str, SharedString),
-    (stops, at): (&Rc<[FocusHandle]>, usize),
+    focus: &FocusHandle,
     (rows, page): (&RowKeys, &FocusHandle),
 ) -> gpui::Stateful<gpui::Div> {
     let remove = {
@@ -108,8 +100,9 @@ fn keyed_row(
             remove_row(&key, (&rows, &page), window, cx);
         }
     };
-    let row = row.a11y(gpui::Role::ListItem, name);
-    crate::keynav::list_row(row, Rc::clone(stops), at, crate::keynav::RowFocus::Ring)
+    row.a11y(gpui::Role::ListItem, name)
+        .track_focus(focus)
+        .key_stop()
         .key_context(ROW_CONTEXT)
         .on_action(remove)
 }
@@ -168,11 +161,8 @@ const fn entry(key: &'static str, icon: Icon, label: &'static [&'static str]) ->
 /// The entries, in `menu_layout::ENTRIES`' order.
 pub(crate) const MENU_PREFS: &[MenuPref] = &[
     entry("open", Icon::Open, &["menu.open"]),
-    entry("open_as_folder", Icon::Folder, &["menu.open_as_folder"]),
     entry("new_tab", Icon::TabOpen, &["menu.open_in_new_tab"]),
     entry("new", Icon::Plus, &["menu.new"]),
-    entry("paste", Icon::Paste, &["menu.paste"]),
-    entry("undo", Icon::Undo, &["menu.undo"]),
     entry(
         "view",
         Icon::ViewList,
@@ -184,24 +174,6 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         Icon::Pin,
         &["sidebar.add_favorite", "sidebar.remove_favorite"],
     ),
-    entry(
-        "move_place",
-        Icon::ViewList,
-        &["sidebar.move_to_list", "sidebar.move_to_tiles"],
-    ),
-    entry("rename_place", Icon::Rename, &["menu.rename"]),
-    entry("hide_place", Icon::EyeOff, &["sidebar.hide_place"]),
-    entry("disconnect", Icon::Power, &["sidebar.disconnect_drive"]),
-    entry("eject", Icon::ArrowUp, &["sidebar.eject"]),
-    entry("format", Icon::Drive, &["menu.format_drive"]),
-    entry("cleanup", Icon::Trash, &["menu.disk_cleanup"]),
-    entry(
-        "search_network",
-        Icon::Search,
-        &["sidebar.search_network", "sidebar.unsearch_network"],
-    ),
-    entry("forget", Icon::Close, &["sidebar.forget_share"]),
-    entry("secure", Icon::Globe, &["sidebar.require_secure"]),
     entry("terminal", Icon::Terminal, &["menu.open_terminal"]),
     entry("extract", Icon::Zip, &["menu.extract_here"]),
     entry("archive", Icon::Zip, &["menu.compress"]),
@@ -218,8 +190,6 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         &["menu.copy_to_other_pane", "menu.move_to_other_pane"],
     ),
     entry("new_window", Icon::External, &["menu.open_new_window"]),
-    entry("open_split", Icon::Split, &["menu.open_in_split"]),
-    entry("paste_into", Icon::Paste, &["menu.paste_into"]),
     entry(
         "target",
         Icon::Folder,
@@ -241,7 +211,6 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
     entry("reveal", Icon::Explorer, &[REVEAL]),
     entry("properties", Icon::Info, &["menu.properties"]),
     entry("more_options", Icon::Menu, &["menu.more_options"]),
-    entry("remove_recent", Icon::Close, &["menu.remove_recent"]),
     entry("cut", Icon::Cut, &["menu.cut"]),
     entry("copy", Icon::Copy, &["menu.copy"]),
     entry("rename", Icon::Rename, &["menu.rename"]),
@@ -275,10 +244,10 @@ fn open_with_card(
     window: &Window,
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
-    let mut programs: Vec<AnyElement> = Vec::new();
+    let mut rows: Vec<AnyElement> = Vec::new();
     let names = program_keys(s);
-    let stops = keys.0.handles(&names, window, cx);
-    for (ix, (exe, key)) in s.open_with_extra.iter().zip(&names).enumerate() {
+    let focus = keys.0.handles(&names, cx);
+    for (ix, ((exe, key), focus)) in s.open_with_extra.iter().zip(&names).zip(focus).enumerate() {
         let remove = exe.clone();
         let button =
             crate::components::Button::new(EXTRA_IDS[ix], t!("openwith.remove").into_owned())
@@ -299,25 +268,11 @@ fn open_with_card(
                     move || format!("openwith-row {key}")
                 }),
             (key.as_str(), name.clone().into()),
-            (&stops, ix),
+            &focus,
             keys,
         );
-        programs.push(
-            el.when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
-                .child(app_row(name, Some(key.clone()), button))
-                .into_any_element(),
-        );
-    }
-    // The programs are one list for screen readers, as for the keyboard.
-    let mut rows: Vec<AnyElement> = Vec::new();
-    if !programs.is_empty() {
         rows.push(
-            div()
-                .id("openwith-list")
-                .a11y(gpui::Role::List, t!("openwith.title"))
-                .flex()
-                .flex_col()
-                .children(programs)
+            el.child(app_row(name, Some(key.clone()), button))
                 .into_any_element(),
         );
     }
@@ -425,18 +380,13 @@ mod tests {
             include_str!("../explorer/menu/build.rs"),
             include_str!("../explorer/menu/open_with.rs"),
             include_str!("../explorer/menu.rs"),
-            // The rows of a place's menu, and the samples Settings draws.
-            include_str!("../explorer/menu/sample.rs"),
-            include_str!("sidebar/menu.rs"),
         ]
         .concat();
         for pref in super::MENU_PREFS {
             assert!(!pref.label.is_empty(), "{}", pref.key);
             for key in pref.label {
-                // "Paste into folder" only names the entry: the row reads "Paste", as the empty
-                // space's does, which this name tells apart from it.
                 assert!(
-                    *key == "menu.paste_into" || menu.contains(&format!("t!(\"{key}\"")),
+                    menu.contains(&format!("t!(\"{key}\"")),
                     "{}: the menu has no row named {key}",
                     pref.key
                 );

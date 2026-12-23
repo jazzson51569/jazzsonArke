@@ -170,24 +170,9 @@ pub fn decode_thumbnail(bytes: &[u8], max_side: u32) -> Result<Thumbnail, Decode
 ///
 /// The other crates call this rather than the `image` crate: each crate that decodes a picture
 /// gets its own copy of every decoder in the exe, and the linker can't tell they are the same.
-/// `clippy.toml` holds them to it.
 #[inline(never)]
-#[expect(clippy::disallowed_methods, reason = "the one copy the others share")]
 pub fn load_image(bytes: &[u8], format: ImageFormat) -> image::ImageResult<DynamicImage> {
     image::load_from_memory_with_format(bytes, format)
-}
-
-/// [`load_image`] for a picture whose format is read from its first bytes.
-pub fn load_any_image(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
-    load_image(bytes, image::guess_format(bytes)?)
-}
-
-/// `image` as the bytes of a PNG file. Not `write_to`, which builds the encoder of every format
-/// into the exe, once more for each crate that calls it.
-pub fn to_png(image: &image::RgbaImage) -> image::ImageResult<Vec<u8>> {
-    let mut png = Vec::new();
-    image.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))?;
-    Ok(png)
 }
 
 /// A cursor file (`.cur`) has the layout of an icon file (`.ico`); only the type field in the
@@ -301,35 +286,26 @@ const MAX_SEGMENTS: usize = 32;
 /// preview its EXIF block carries ([`exif_preview`]); the whole file only when that preview is no
 /// use. Both reads are made in one hold of `turn` when there is one, so reads of a spinning disk
 /// take turns without another file's read coming between a file's two (a seek away and back);
-/// decoding happens after it. With `keep` (a file on the network) the rest after the head is read
-/// in growing pieces, and stops with [`std::io::ErrorKind::Interrupted`] once `keep` says the
-/// thumbnail is no longer wanted ([`crate::fs::read_rest`]): a big photo on a slow network isn't
-/// read to the end after its row scrolled away. Without it (a local disk) the whole file is read
-/// in one go, as fast as the disk gives it. `Err` when the file can't be read, `Ok(Err)` when it
-/// doesn't decode. Background thread.
+/// decoding happens after it. `Err` when the file can't be read, `Ok(Err)` when it doesn't
+/// decode. Background thread.
 pub fn picture_thumbnail(
     fs: &dyn crate::Fs,
     path: &std::path::Path,
     max_side: u32,
     turn: Option<&parking_lot::Mutex<()>>,
-    keep: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Result<Thumbnail, DecodeError>> {
-    let max = crate::filetype::MAX_THUMBNAIL_SOURCE;
-    let read_whole = |head: Vec<u8>| match keep {
-        Some(keep) => crate::fs::read_rest(fs, path, head, max, keep),
-        None => fs.read(path, max),
-    };
+    let read_whole = || fs.read(path, crate::filetype::MAX_THUMBNAIL_SOURCE);
     // Shorter than asked for: the head is the whole file.
     let is_whole = |head: &[u8]| (head.len() as u64) < PICTURE_HEAD;
     let (head, whole) = {
         let _turn = turn.map(parking_lot::Mutex::lock);
         let head = fs.read_head(path, PICTURE_HEAD)?;
-        if is_whole(&head) || preview_of(&head, max_side).is_some() {
-            (head, None)
+        let whole = if is_whole(&head) || preview_of(&head, max_side).is_some() {
+            None
         } else {
-            // Over the network the head goes on as the file's start, not read again.
-            (Vec::new(), Some(read_whole(head)?))
-        }
+            Some(read_whole()?)
+        };
+        (head, whole)
     };
     let bytes = match whole {
         Some(bytes) => bytes,
@@ -341,7 +317,7 @@ pub fn picture_thumbnail(
             }
             // The preview didn't decode after all: the photo itself.
             let _turn = turn.map(parking_lot::Mutex::lock);
-            read_whole(head)?
+            read_whole()?
         }
     };
     Ok(decode_thumbnail(&bytes, max_side))
@@ -837,11 +813,8 @@ mod tests {
         let (photo, peak) = crate::alloc_peak::during(|| decode_photo(&bytes, 512).unwrap());
         assert_eq!((photo.width, photo.height), (3000, 4000), "upright size");
         assert_eq!((photo.image.width, photo.image.height), (384, 512));
-        // Half the full image: a full-size decode holds all of it at least, while the counter,
-        // which counts the whole process, also takes in what the test harness's other threads
-        // allocate meanwhile (8 to 12 MB measured on CI's runners against a quarter, 8.5 MB).
         assert!(
-            peak < full / 2,
+            peak < full / 4,
             "peak {} MB while decoding a {} MB image",
             peak >> 20,
             full >> 20
@@ -1487,11 +1460,10 @@ mod tests {
         assert_eq!(exif_preview(b"", 96), None);
     }
 
-    /// An `Fs` counting the reads of whole files, and the files opened to be read in pieces.
+    /// An `Fs` counting the reads of whole files.
     struct CountingFs {
         inner: std::sync::Arc<crate::fake::FakeFs>,
         whole: std::sync::atomic::AtomicUsize,
-        opened: std::sync::atomic::AtomicUsize,
     }
 
     impl crate::Fs for CountingFs {
@@ -1514,11 +1486,6 @@ mod tests {
         }
         fn read_head(&self, path: &std::path::Path, len: u64) -> std::io::Result<Vec<u8>> {
             self.inner.read_head(path, len)
-        }
-        fn open(&self, path: &std::path::Path) -> std::io::Result<Box<dyn crate::fs::ReadSeek>> {
-            self.opened
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.inner.open(path)
         }
     }
 
@@ -1552,31 +1519,26 @@ mod tests {
         let fs = CountingFs {
             inner,
             whole: std::sync::atomic::AtomicUsize::new(0),
-            opened: std::sync::atomic::AtomicUsize::new(0),
         };
         let turn = parking_lot::Mutex::new(());
         let big = Path::new(r"C:\shots\big.jpg");
 
-        let t = picture_thumbnail(&fs, big, 128, Some(&turn), None)
+        let t = picture_thumbnail(&fs, big, 128, Some(&turn))
             .unwrap()
             .unwrap();
         assert_eq!((t.width, t.height), (128, 96));
         assert!(first_pixel_is(&t, 0), "the preview");
         assert_eq!(fs.whole.load(Ordering::SeqCst), 0, "the head alone");
 
-        // A local file: one read of the whole file after the head, as ever, nothing in pieces.
-        let t = picture_thumbnail(&fs, big, 192, Some(&turn), None)
+        let t = picture_thumbnail(&fs, big, 192, Some(&turn))
             .unwrap()
             .unwrap();
         assert_eq!((t.width, t.height), (192, 144));
         assert!(first_pixel_is(&t, 2), "the photo");
         assert_eq!(fs.whole.load(Ordering::SeqCst), 1);
-        assert_eq!(fs.opened.load(Ordering::SeqCst), 0, "not read in pieces");
 
         let small = Path::new(r"C:\shots\small.png");
-        let t = picture_thumbnail(&fs, small, 96, None, None)
-            .unwrap()
-            .unwrap();
+        let t = picture_thumbnail(&fs, small, 96, None).unwrap().unwrap();
         assert_eq!((t.width, t.height), (40, 30));
         assert_eq!(
             fs.whole.load(Ordering::SeqCst),
@@ -1584,27 +1546,7 @@ mod tests {
             "a small file is all in its head"
         );
 
-        assert!(
-            picture_thumbnail(&fs, Path::new(r"C:\shots\gone.jpg"), 96, Some(&turn), None).is_err()
-        );
-        assert!(turn.try_lock().is_some(), "the turn is given back");
-
-        // A file on the network: the rest after the head is read in pieces (`fs::read_rest`),
-        // the same photo comes of it, and no whole read is made.
-        let keep = || true;
-        let t = picture_thumbnail(&fs, big, 192, Some(&turn), Some(&keep))
-            .unwrap()
-            .unwrap();
-        assert_eq!((t.width, t.height), (192, 144));
-        assert!(first_pixel_is(&t, 2), "the photo");
-        assert_eq!(fs.whole.load(Ordering::SeqCst), 1, "no whole read");
-        assert_eq!(fs.opened.load(Ordering::SeqCst), 1, "read in pieces");
-
-        // One no longer wanted by the time its head is read: the read of the rest stops, and
-        // says so: it isn't a file that can't be read.
-        let gone = || false;
-        let err = picture_thumbnail(&fs, big, 192, Some(&turn), Some(&gone)).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(picture_thumbnail(&fs, Path::new(r"C:\shots\gone.jpg"), 96, Some(&turn)).is_err());
         assert!(turn.try_lock().is_some(), "the turn is given back");
     }
 

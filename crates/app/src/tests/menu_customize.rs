@@ -197,27 +197,6 @@ fn the_menu_order_page_opens_and_goes_back(cx: &mut TestAppContext) {
     );
 }
 
-/// Which menu the page shows is picked from its list with the keyboard. Enter used to end Arke:
-/// the choice changes the page, which was still handling the key.
-#[gpui::test]
-fn the_kind_of_menu_is_picked_with_the_keyboard(cx: &mut TestAppContext) {
-    use crate::explorer::MenuKind;
-    let cx = menu_order_page(cx);
-    let shown = |cx: &mut VisualTestContext| {
-        super::screen::Screen::read(cx)
-            .with_role("ComboBox")
-            .map(|n| n.value().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let [file, folder] = [MenuKind::File, MenuKind::Folder].map(|k| k.sentence().into_owned());
-    assert!(shown(cx).contains(&file), "{:?}", shown(cx));
-    press_as(cx, "ComboBox", &t!("menuorder.kind"));
-    refresh(cx);
-    cx.simulate_keystrokes("down enter");
-    refresh(cx);
-    assert!(shown(cx).contains(&folder), "{:?}", shown(cx));
-}
-
 /// A row let go on the upper half of another goes right before it in the one order; one let go
 /// on the box is turned off, and dragged back it shows again where it was put; what can't be
 /// turned off isn't taken (#1431).
@@ -393,8 +372,9 @@ fn the_first_change_leaves_the_other_rows_alone(cx: &mut TestAppContext) {
     assert_eq!(labels(cx), rows, "still on the line, which went back");
 }
 
-/// #836 on the menu order's page: Shift+Alt with the arrows moves a row as a drag does and screen
-/// readers are told where it went; Delete puts it into the box, and Ctrl+Z takes that back.
+/// #836 on the menu order's page: a row is a Tab stop, Shift+Alt with the arrows moves it as a
+/// drag does and screen readers are told where it went; Delete puts it into the box, and Ctrl+Z
+/// takes that back.
 #[gpui::test]
 fn rows_move_and_hide_from_the_keyboard(cx: &mut TestAppContext) {
     let cx = menu_order_page(cx);
@@ -406,9 +386,20 @@ fn rows_move_and_hide_from_the_keyboard(cx: &mut TestAppContext) {
     on_row(cx, "menu-editor entry shelf");
     let was = place_of(&settings(cx), "shelf");
     // The places a row can take: the menu's rows and lines, each once.
-    // And the icon row's buttons, which come first in the list the keyboard goes along.
-    let count = menu_stops(cx).len();
-    let icons = icon_stops(cx);
+    let count = {
+        let shown = crate::explorer::menu_sample(crate::explorer::MenuKind::File, &settings(cx));
+        let mut owners = Vec::new();
+        for owner in shown.iter().filter_map(|place| match place {
+            crate::explorer::Shown::Row(row) => row.owner.clone(),
+            crate::explorer::Shown::Line(owner) => owner.clone(),
+            crate::explorer::Shown::Icons(_) => None,
+        }) {
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        owners.len()
+    };
     cx.simulate_keystrokes("alt-shift-home");
     refresh(cx);
     let st = settings(cx);
@@ -416,7 +407,7 @@ fn rows_move_and_hide_from_the_keyboard(cx: &mut TestAppContext) {
     assert_ne!(place_of(&st, "shelf"), was);
     assert!(drawn(cx, "menu-editor entry shelf").top() < drawn(cx, "menu-editor entry open").top());
     assert!(
-        told(cx, &crate::key_reorder::position_text(icons, count)),
+        told(cx, &crate::key_reorder::position_text(0, count)),
         "its new place is told"
     );
 
@@ -427,387 +418,6 @@ fn rows_move_and_hide_from_the_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-z");
     refresh(cx);
     assert!(settings(cx).menu_hidden.is_empty(), "taken back");
-}
-
-/// The rows of a file's menu as the keyboard goes along them, each once: what each moves, and what
-/// a screen reader reads of it.
-fn menu_stops(cx: &mut VisualTestContext) -> Vec<(crate::explorer::MenuOwner, String)> {
-    use crate::explorer::Shown;
-    let shown = crate::explorer::menu_sample(crate::explorer::MenuKind::File, &settings(cx));
-    let mut stops: Vec<(crate::explorer::MenuOwner, String)> = Vec::new();
-    for place in &shown {
-        let found: Vec<(Option<crate::explorer::MenuOwner>, String)> = match place {
-            Shown::Row(row) => vec![(row.owner.clone(), row.label.to_string())],
-            Shown::Line(owner) => vec![(owner.clone(), t!("menuorder.line").into_owned())],
-            // The icon row's buttons come first, and the keyboard goes along them too (#2013).
-            Shown::Icons(buttons) => buttons
-                .iter()
-                .map(|b| {
-                    (
-                        b.key.map(crate::explorer::MenuOwner::Entry),
-                        b.label.to_string(),
-                    )
-                })
-                .collect(),
-        };
-        for (owner, label) in found {
-            if let Some(owner) = owner
-                && !stops.iter().any(|(o, _)| *o == owner)
-            {
-                stops.push((owner, label));
-            }
-        }
-    }
-    stops
-}
-
-/// How many of the menu's stops are the icon row's buttons (the first ones).
-fn icon_stops(cx: &mut VisualTestContext) -> usize {
-    use crate::explorer::Shown;
-    crate::explorer::menu_sample(crate::explorer::MenuKind::File, &settings(cx))
-        .iter()
-        .map(|place| match place {
-            Shown::Icons(buttons) => buttons.iter().filter(|b| b.key.is_some()).count(),
-            Shown::Row(_) | Shown::Line(_) => 0,
-        })
-        .sum()
-}
-
-/// What a screen reader was told last: one of the page's status lines reads `text`.
-fn told(cx: &mut VisualTestContext, text: &str) -> bool {
-    screen::Screen::read(cx)
-        .with_role("Status")
-        .any(|n| n.label() == text)
-}
-
-/// The control the keyboard is on: its role, its name, and the name of the list it is an item
-/// of (empty when it is none's).
-fn keyboard_on(cx: &mut VisualTestContext) -> (String, String, String) {
-    let screen = screen::Screen::read(cx);
-    let node = screen.focused().expect("something has the keyboard");
-    let list = node
-        .parent()
-        .filter(|parent| parent.role() == "List")
-        .map_or_else(String::new, |parent| parent.label().to_owned());
-    (node.role().to_owned(), node.label().to_owned(), list)
-}
-
-/// #2013: the commands of the menu aren't Tab stops each. Tab goes from the page's buttons to the
-/// row of the menu and the row of the box the keyboard was last on (the first at the start), and
-/// on out of the page; Shift+Tab comes back the same way, to Reset at the top.
-#[gpui::test]
-fn tab_stops_once_in_each_list_of_the_menu_order(cx: &mut TestAppContext) {
-    let cx = menu_order_page(cx);
-    change(cx, |st| st.menu_hidden = vec!["shelf".into(), "pin".into()]);
-    refresh(cx);
-    let menu = crate::explorer::MenuKind::File.sentence().into_owned();
-    let hidden = t!("menuorder.hidden").into_owned();
-    let item = |label: &str, list: &str| ("ListItem".to_owned(), label.to_owned(), list.to_owned());
-    let add_line = (
-        "Button".to_owned(),
-        t!("menuorder.add_line").into_owned(),
-        String::new(),
-    );
-    let stops = menu_stops(cx);
-
-    cx.simulate_keystrokes("tab");
-    assert_eq!(
-        keyboard_on(cx),
-        (
-            "ComboBox".to_owned(),
-            t!("menuorder.kind").into_owned(),
-            String::new()
-        ),
-        "the kind of menu shown first"
-    );
-    cx.simulate_keystrokes("tab");
-    assert_eq!(
-        keyboard_on(cx),
-        item(&stops[0].1, &menu),
-        "the menu's first stop: its first button"
-    );
-    cx.simulate_keystrokes("tab");
-    assert_eq!(
-        keyboard_on(cx),
-        add_line,
-        "Add separator, after the menu's list and before the hidden items (#2013)"
-    );
-    cx.simulate_keystrokes("tab");
-    let (role, first_hidden, list) = keyboard_on(cx);
-    assert_eq!(
-        (role.as_str(), list.as_str()),
-        ("ListItem", hidden.as_str())
-    );
-    cx.simulate_keystrokes("tab");
-    let (role, _, list) = keyboard_on(cx);
-    assert!(
-        !(role == "ListItem" && (list == menu || list == hidden)),
-        "Tab leaves the lists after one row each: on {role} of {list:?}"
-    );
-
-    // The rows the keyboard was last on are the stops: down the menu, Tab and Shift+Tab come back
-    // to that row.
-    let open_at = stops
-        .iter()
-        .position(|(owner, _)| *owner == crate::explorer::MenuOwner::Entry("open"))
-        .expect("Open in a file's menu");
-    on_row(cx, "menu-editor entry open");
-    cx.simulate_keystrokes("down down");
-    cx.simulate_keystrokes("shift-tab");
-    assert_eq!(
-        keyboard_on(cx).0,
-        "ComboBox",
-        "the kind of menu, before the menu"
-    );
-    cx.simulate_keystrokes("tab");
-    assert_eq!(
-        keyboard_on(cx),
-        item(&stops[open_at + 2].1, &menu),
-        "the row it was on"
-    );
-    cx.simulate_keystrokes("tab");
-    assert_eq!(keyboard_on(cx), add_line);
-    cx.simulate_keystrokes("tab");
-    assert_eq!(keyboard_on(cx), item(&first_hidden, &hidden));
-    cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab");
-    assert_eq!(
-        keyboard_on(cx),
-        (
-            "Button".to_owned(),
-            t!("menupref.reset").into_owned(),
-            String::new()
-        ),
-        "Reset, at the top of the page"
-    );
-}
-
-/// #2013: in the menu's list the arrows go from row to row, a screen reader reading each; Alt+Up
-/// and Alt+Down move the row and keep the keyboard on it, its new place told; Space puts it into
-/// the box and the keyboard goes on to the next row; in the box Space shows it again. What can't
-/// be turned off stays, and says so.
-#[gpui::test]
-fn the_menu_order_lists_are_walked_with_the_arrows_and_space(cx: &mut TestAppContext) {
-    use crate::explorer::MenuOwner;
-    let cx = menu_order_page(cx);
-    let stops = menu_stops(cx);
-    let names: Vec<String> = stops.iter().map(|(_, label)| label.clone()).collect();
-    let last = names.len() - 1;
-    // The icon row's buttons are the first stops of the list.
-    let icons = icon_stops(cx);
-    assert!(icons > 0, "a file's menu has buttons");
-    let open = stops
-        .iter()
-        .position(|(owner, _)| *owner == MenuOwner::Entry("open"))
-        .expect("Open in a file's menu");
-    on_row(cx, "menu-editor entry open");
-    assert_eq!(reads(cx).as_deref(), Some(names[open].as_str()));
-    for (keys, at) in [
-        ("down", open + 1),
-        ("end", last),
-        ("home", 0),
-        ("pagedown", last.min(crate::keynav::PAGE_ROWS)),
-        ("pageup", 0),
-        ("up", 0),
-    ] {
-        cx.simulate_keystrokes(keys);
-        assert_eq!(reads(cx).as_deref(), Some(names[at].as_str()), "{keys}");
-    }
-
-    // A row with a row above it moves up one place and back down with Alt and the arrows.
-    let (at, key) = (icons + 1..last)
-        .find_map(|ix| match (&stops[ix - 1].0, &stops[ix].0) {
-            (MenuOwner::Entry(_), MenuOwner::Entry(key)) => Some((ix, *key)),
-            _ => None,
-        })
-        .expect("two entries next to each other");
-    on_row(cx, &format!("menu-editor entry {key}"));
-    cx.simulate_keystrokes("alt-up");
-    let mut swapped = names.clone();
-    swapped.swap(at - 1, at);
-    let now: Vec<String> = menu_stops(cx).into_iter().map(|(_, l)| l).collect();
-    assert_eq!(now, swapped, "{key} one place up");
-    assert_eq!(
-        reads(cx).as_deref(),
-        Some(names[at].as_str()),
-        "still on it"
-    );
-    assert!(told(
-        cx,
-        &crate::key_reorder::position_text(at - 1, names.len())
-    ));
-    cx.simulate_keystrokes("alt-down");
-    let now: Vec<String> = menu_stops(cx).into_iter().map(|(_, l)| l).collect();
-    assert_eq!(now, names, "{key} back where it was");
-
-    // Space: into the box, the keyboard on to the next row of the menu.
-    let shelf = stops
-        .iter()
-        .position(|(owner, _)| *owner == MenuOwner::Entry("shelf"))
-        .expect("Add to Shelf in a file's menu");
-    let next = stops[shelf + 1..]
-        .iter()
-        .find(|(owner, _)| !matches!(owner, MenuOwner::Line(_)))
-        .map(|(_, label)| label.clone());
-    on_row(cx, "menu-editor entry shelf");
-    cx.simulate_keystrokes("space");
-    assert_eq!(settings(cx).menu_hidden, ["shelf"]);
-    assert_eq!(reads(cx), next, "on to the next row");
-    assert!(told(cx, &t!("menuorder.hidden")));
-
-    // In the box: back into the menu, the keyboard going with it, the box being empty now.
-    on_row(cx, "menu-editor hidden shelf");
-    cx.simulate_keystrokes("space");
-    assert!(settings(cx).menu_hidden.is_empty(), "shown again");
-    assert_eq!(reads(cx).as_deref(), Some(names[shelf].as_str()));
-    assert!(told(cx, &t!("menuorder.shown")));
-
-    // Open is always shown.
-    on_row(cx, "menu-editor entry open");
-    cx.simulate_keystrokes("space");
-    assert!(settings(cx).menu_hidden.is_empty());
-    assert_eq!(
-        reads(cx).as_deref(),
-        Some(names[open].as_str()),
-        "still on Open"
-    );
-    assert!(told(cx, &t!("menuorder.always_shown")));
-}
-
-/// The icon row's buttons as the menu shows them, left to right.
-fn button_labels(cx: &mut VisualTestContext) -> Vec<String> {
-    use crate::explorer::Shown;
-    crate::explorer::menu_sample(crate::explorer::MenuKind::File, &settings(cx))
-        .into_iter()
-        .filter_map(|place| match place {
-            Shown::Icons(buttons) => Some(buttons),
-            Shown::Row(_) | Shown::Line(_) => None,
-        })
-        .flatten()
-        .filter(|b| b.key.is_some())
-        .map(|b| b.label.to_string())
-        .collect()
-}
-
-/// #2013: the icon row's buttons (Cut, Copy, ...) have the keyboard like the rows: they are the
-/// first of the menu's list, read as items of it; Shift+Alt with the arrows moves one among the
-/// buttons and the keyboard stays on it; they can't be turned off, and Space says so.
-#[gpui::test]
-fn the_icon_rows_buttons_take_the_keyboard(cx: &mut TestAppContext) {
-    let cx = menu_order_page(cx);
-    let menu = crate::explorer::MenuKind::File.sentence().into_owned();
-    let stops = menu_stops(cx);
-    let buttons = button_labels(cx);
-    assert!(buttons.len() >= 2, "{buttons:?}");
-
-    on_row(cx, "menu-editor icon 0");
-    assert_eq!(
-        keyboard_on(cx),
-        ("ListItem".to_owned(), buttons[0].clone(), menu),
-        "a button has the keyboard, as an item of the menu's list"
-    );
-    cx.simulate_keystrokes("down");
-    assert_eq!(reads(cx).as_deref(), Some(buttons[1].as_str()));
-    let last = buttons.len() - 1;
-    cx.simulate_keystrokes(&"down ".repeat(last));
-    assert_eq!(
-        reads(cx).as_deref(),
-        Some(stops[buttons.len()].1.as_str()),
-        "the arrows go on from the last button to the first row"
-    );
-    cx.simulate_keystrokes("home");
-    assert_eq!(reads(cx).as_deref(), Some(buttons[0].as_str()));
-
-    // One place later, and the keyboard goes with it.
-    cx.simulate_keystrokes("alt-shift-down");
-    let mut moved = buttons.clone();
-    moved.swap(0, 1);
-    assert_eq!(button_labels(cx), moved);
-    assert_eq!(
-        reads(cx).as_deref(),
-        Some(buttons[0].as_str()),
-        "still on it"
-    );
-    assert!(told(cx, &crate::key_reorder::position_text(1, stops.len())));
-
-    // Cut, Copy, Rename and Delete stay in the menu.
-    cx.simulate_keystrokes("space");
-    assert!(settings(cx).menu_hidden.is_empty());
-    assert!(told(cx, &t!("menuorder.always_shown")));
-}
-
-/// #2013: "Add separator" puts the line right below the row the keyboard was on, not where the
-/// first one that fits is.
-#[gpui::test]
-fn a_separator_is_added_below_the_selected_row(cx: &mut TestAppContext) {
-    use crate::explorer::MenuOwner;
-    let cx = menu_order_page(cx);
-    let stops = menu_stops(cx);
-    let icons = icon_stops(cx);
-    // The last row that has another row of its group right under it.
-    let at = (icons..stops.len() - 1)
-        .rfind(|&ix| {
-            matches!(
-                (&stops[ix].0, &stops[ix + 1].0),
-                (MenuOwner::Entry(_), MenuOwner::Entry(_))
-            ) && stops[ix].0 != stops[ix + 1].0
-        })
-        .expect("two entries next to each other");
-    let MenuOwner::Entry(key) = stops[at].0.clone() else {
-        unreachable!()
-    };
-    on_row(cx, &format!("menu-editor entry {key}"));
-    screen::click(cx, &t!("menuorder.add_line"));
-    refresh(cx);
-    let now = menu_stops(cx);
-    assert_eq!(now.len(), stops.len() + 1, "one line more");
-    assert_eq!(now[at].0, stops[at].0);
-    assert!(
-        matches!(now[at + 1].0, MenuOwner::Line(_)),
-        "the line is right below it: {:?}",
-        now.iter().map(|(_, label)| label).collect::<Vec<_>>()
-    );
-}
-
-/// #1842: a row of the menu order's list tells its key as the real context menu's rows do, in its
-/// own property, not left to be read out of the drawn text.
-#[gpui::test]
-fn a_row_tells_its_shortcut_as_the_menu_does(cx: &mut TestAppContext) {
-    let cx = menu_order_page(cx);
-    let screen = screen::Screen::read(cx);
-    let properties = t!("menu.properties").into_owned();
-    let row = screen
-        .with_role("ListItem")
-        .find(|n| n.label() == properties)
-        .expect("Properties in the list");
-    assert_eq!(row.json()["aria"]["keyboard_shortcut"], "Alt+Enter");
-}
-
-/// #2013: a row dragged over the icon row lands nowhere there, and nothing lights up beside the
-/// icons for it: only a button shows where it would go, with the insertion mark every reordered
-/// list has, never a bar along a cell's edge.
-#[gpui::test]
-fn only_a_button_is_marked_in_the_icon_row(cx: &mut TestAppContext) {
-    let cx = menu_order_page(cx);
-    let icon = drawn(cx, "menu-editor icon 1");
-    let held = |cx: &mut VisualTestContext, selector: &str| {
-        let from = drawn(cx, selector);
-        cx.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
-        for at in [from.center() + point(px(8.), px(-2.)), icon.center()] {
-            cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
-            cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
-            refresh(cx);
-        }
-        let marked = cx.debug_bounds("menu-editor-drop-caret").is_some();
-        let line = cx.debug_bounds("menu-editor-drop-line").is_some();
-        cx.simulate_mouse_up(icon.center(), MouseButton::Left, Modifiers::none());
-        refresh(cx);
-        (marked, line)
-    };
-    let before = settings(cx).menu_layout;
-    assert_eq!(held(cx, "menu-editor entry shelf"), (false, false));
-    assert_eq!(settings(cx).menu_layout, before, "not taken there");
-    let (marked, _) = held(cx, "menu-editor icon 0");
-    assert!(marked, "a button shows where it goes");
 }
 
 /// Opening a menu doesn't work the layout out again: the plan is made once per change of the

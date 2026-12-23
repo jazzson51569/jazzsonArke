@@ -28,7 +28,7 @@ use gpui::{
 };
 
 use super::view::cells::{date_cell, size_cell};
-use super::{AppEvent, Explorer, ViewMode, layout, spawn_thread};
+use super::{AppEvent, Explorer, ExplorerEvent, ViewMode, layout, spawn_thread};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::prefs::Col;
@@ -352,7 +352,7 @@ impl Explorer {
             })
             .into_any_element();
         // The offset is clamped before anything reads it (see `SideScroll`).
-        SideScroll {
+        let scroller = SideScroll {
             child: header,
             handle: self.header_list(),
             seen: Rc::default(),
@@ -360,8 +360,26 @@ impl Explorer {
                 .measured
                 .cols
                 .map(|c| c.row + theme::list_inset() + layout::list_gutter()),
-        }
-        .into_any_element()
+        };
+        // The `✕` that closes a split pane stands at the row's right end, outside the sideways
+        // scroll: a Name column wider than a narrow pane, or a scroll offset, would otherwise
+        // carry it out of sight.
+        div()
+            .id("details-header-row")
+            .flex()
+            .items_center()
+            .w_full()
+            .h(theme::h_header())
+            .child(div().flex_1().min_w_0().child(scroller))
+            .when(self.pane.split, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mr(theme::s_8())
+                        .child(Self::pane_close_button(cx)),
+                )
+            })
+            .into_any_element()
     }
 
     /// The Name column's header: the select-all checkbox, room for the icon (and the tree's
@@ -384,6 +402,52 @@ impl Explorer {
             cx,
         )
         .into_any_element()
+    }
+
+    /// Where a view has no column header, the `✕` that closes a split pane floats in the corner
+    /// the eye goes to, over the list.
+    pub(super) fn pane_close_overlay(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .absolute()
+            .top(theme::s_4())
+            .right(theme::s_4())
+            .child(Self::pane_close_button(cx))
+            .into_any_element()
+    }
+
+    /// The `✕` at the head of a split pane's list: closes this pane, the tab's others staying.
+    fn pane_close_button(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("pane-close-header")
+            .debug_selector(|| "pane-close-header".to_owned())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(theme::icon())
+            .cursor_pointer()
+            .rounded(theme::r_4())
+            .text_color(theme::text_muted())
+            .hover(|s| s.bg(theme::wash_strong()).text_color(theme::danger()))
+            .tooltip(crate::workspace::tooltip(t!("ctx.split_off")))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.list_focus, cx);
+                    cx.emit(ExplorerEvent::ToggleSplit);
+                }),
+            )
+            .child(
+                svg()
+                    .path(Icon::Close.path())
+                    .size(theme::icon_sm())
+                    // The color lives on the `svg` itself: a glyph without one paints with no
+                    // color at all, however the div around it is styled.
+                    .text_color(theme::text_muted())
+                    .flex_none(),
+            )
+            .into_any_element()
     }
 
     /// A header of the search results: the label, and the sort arrow when the results are ordered

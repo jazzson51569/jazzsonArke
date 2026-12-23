@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, needs, sub_row, sub_row_with, switch, switch_usable};
+use super::rows::{card, choice, needs, sub_row, sub_row_with, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::settings::{Settings, StartLocation};
@@ -38,7 +38,29 @@ pub(super) fn autostart(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElem
         Some(t!("settings.autostart_desc")),
         switch("autostart", p.s.autostart, |st| {
             st.autostart = !st.autostart;
+            // Starting through a task is a way of starting at sign-in: off with it gone, so the
+            // switch below doesn't bring the task back by itself.
+            if !st.autostart {
+                st.autostart_task = false;
+            }
         }),
+    ))
+}
+
+/// "Start through a task": the Task Scheduler starts Arke at sign-in at once, where Windows delays
+/// the Startup folder's items. Dimmed while starting at sign-in is off, which is what it is a way
+/// of doing.
+pub(super) fn autostart_task(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    unless_portable(needs(
+        p.s.autostart,
+        card(
+            Icon::Power,
+            t!("settings.autostart_task"),
+            Some(t!("settings.autostart_task_desc")),
+            switch("autostart-task", p.s.autostart_task, |st| {
+                st.autostart_task = !st.autostart_task;
+            }),
+        ),
     ))
 }
 
@@ -69,10 +91,12 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
         } else {
             t!("settings.keep_running_desc")
         }),
-        // The integration switches below are greyed while this is off, and keep what they were:
-        // they work again, as chosen, when it is back on (#2233).
         switch("keep-running", p.s.keep_running, |st| {
             st.keep_running = !st.keep_running;
+            // Taking over Explorer only works while Arke stays in the background.
+            if !st.keep_running {
+                st.open_folders_in_arke = false;
+            }
         }),
     )
 }
@@ -129,34 +153,21 @@ pub(super) fn single_window(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> Any
 /// Explorer (the approval to register Arke for them was declined, or the setting was on before
 /// Arke asked), a line under it says so, with "Fix" to ask again (#451, #629).
 pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
-    // Greyed with its choice kept while Arke doesn't stay in the background (#2233): it can't
-    // answer then, so nothing is registered, and the lines below have nothing to say.
-    let usable = p.s.keep_running;
-    // A portable copy never opens folders in Arke, whatever its settings file says (one copied
-    // from a copy that wasn't portable may say on): shown off, so the dimmed switch never looks
-    // on with no way to turn it off.
-    let portable = crate::paths::is_portable();
-    let active = p.s.folders_open_in_arke() && !portable;
+    let on = p.s.open_folders_in_arke;
     let row = card(
         Icon::Folder,
         t!("settings.takeover"),
-        Some(if usable {
-            t!("settings.takeover_desc")
-        } else {
-            t!("settings.needs_keep_running")
+        Some(t!("settings.takeover_desc")),
+        switch("takeover", on, |st| {
+            st.open_folders_in_arke = !st.open_folders_in_arke;
+            if st.open_folders_in_arke {
+                st.keep_running = true;
+            }
         }),
-        switch_usable(
-            "takeover",
-            p.s.open_folders_in_arke && !portable,
-            usable,
-            |st| {
-                st.open_folders_in_arke = !st.open_folders_in_arke;
-            },
-        ),
     );
     unless_portable(icon_line(
-        admin_line(row, active, cx),
-        active && p.panel.direct_launch,
+        admin_line(row, on, cx),
+        on && p.panel.direct_launch,
     ))
 }
 
@@ -208,26 +219,20 @@ fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
 
 /// Win+E too: a line of "Open folders in Arke", which it turns on.
 pub(super) fn win_e(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    // Greyed with its choice kept while Arke doesn't stay in the background (#2233).
-    let usable = p.s.keep_running;
     unless_portable(sub_row_with(
         t!("settings.win_e"),
-        Some(if usable {
-            t!("settings.win_e_desc")
-        } else {
-            t!("settings.needs_keep_running")
-        }),
+        Some(t!("settings.win_e_desc")),
         // Off while Arke doesn't open folders, whatever was chosen before: it does nothing then
         // (#34). The choice is kept for when folders open in Arke again.
-        switch_usable(
+        switch(
             "win-e",
-            p.s.win_e_opens_arke && p.s.open_folders_in_arke && !crate::paths::is_portable(),
-            usable,
+            p.s.win_e_opens_arke && p.s.open_folders_in_arke,
             |st| {
                 st.win_e_opens_arke = !(st.win_e_opens_arke && st.open_folders_in_arke);
                 // Only means something while Arke opens folders.
                 if st.win_e_opens_arke {
                     st.open_folders_in_arke = true;
+                    st.keep_running = true;
                 }
             },
         ),

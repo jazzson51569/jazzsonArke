@@ -155,6 +155,12 @@ impl Explorer {
         self.similar.open.as_deref() == Some(self.query.as_str())
     }
 
+    /// Lists the similar names for the query typed: a filter lists them by default, under their
+    /// open row.
+    pub(super) fn open_similar(&mut self) {
+        self.similar.open = Some(self.query.clone());
+    }
+
     /// How the subfolder search matches names now: as typed, or fuzzily once similar results
     /// were opened or nothing matched as typed.
     pub(super) fn search_names(&self) -> NameMatch {
@@ -418,7 +424,8 @@ impl Explorer {
                     self.filter.drop_similar();
                 }
                 if self.search.global {
-                    self.pc_similar_closed(cx);
+                    // A query in flight would bring them back.
+                    self.pc_query.cancel();
                 } else {
                     self.match_names_again(cx);
                 }
@@ -591,7 +598,15 @@ impl Explorer {
         // cursor as the selection), with the same inset highlight.
         let on = self.similar_focused();
         let group = SharedString::from(format!("similar-row-{row}"));
-        let wash = super::view::cells::row_wash(row, &group, on, false, focused, None);
+        let wash = super::view::cells::row_wash(
+            row,
+            &group,
+            on,
+            false,
+            focused,
+            None,
+            super::view::cells::RowFill::Gapped,
+        );
         shell
             .a11y_item(row, on, on, || t!("list.similar").into_owned())
             .a11y_open_close(open, cx.entity().downgrade(), |this, _, cx| {

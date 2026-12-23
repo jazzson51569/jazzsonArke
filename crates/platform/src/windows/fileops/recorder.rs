@@ -152,19 +152,6 @@ fn item_path(item: &IShellItem) -> Option<PathBuf> {
     item_name(item, SIGDN_FILESYSPATH).map(PathBuf::from)
 }
 
-/// The engine's report of its work, in its own units (shown as a count while nothing is done).
-/// Having done more than twice what it said there was, it had the total wrong (an item it took for
-/// empty, #1332): there is none to go by then, rather than a bar that is full from the start. A
-/// little past the end is the end.
-pub(super) fn engine_work(total: u32, so_far: u32) -> crate::types::Work {
-    let believable = so_far / 2 <= total;
-    crate::types::Work {
-        done: u64::from(so_far),
-        total: if believable { u64::from(total) } else { 0 },
-        in_bytes: false,
-    }
-}
-
 impl Recorder {
     /// Called before each item. Paused, the engine waits here before the item starts. Returning
     /// an error after cancel makes Windows stop this item and all remaining ones.
@@ -235,14 +222,9 @@ impl Recorder {
         })
     }
 
-    /// Records a failed item. Missing items and cancellations don't count, and one refused before
-    /// it began ([`Self::gate_target`]), which the engine reports again for a rename, does already.
+    /// Records a failed item. Missing items and cancellations don't count.
     fn check(&self, hr: HRESULT, item: Option<&IShellItem>) {
         if hr.is_ok() || super::is_gone(hr) || super::is_cancel(hr) {
-            return;
-        }
-        let refused = |last: Option<&(_, _, HRESULT)>| last.is_some_and(|(_, _, last)| *last == hr);
-        if self.guard.is_some() && hr == super::NAME_TAKEN && refused(self.failed.borrow().last()) {
             return;
         }
         let name = item
@@ -489,7 +471,11 @@ impl IFileOperationProgressSink_Impl for Recorder_Impl {
     }
     fn UpdateProgress(&self, total: u32, so_far: u32) -> windows::core::Result<()> {
         if let Some(p) = &self.progress {
-            p.set_work(engine_work(total, so_far));
+            use std::sync::atomic::Ordering;
+            // Windows' own units, shown as a count while nothing is done.
+            p.work_in_bytes.store(false, Ordering::Relaxed);
+            p.work_total.store(u64::from(total), Ordering::Relaxed);
+            p.work_done.store(u64::from(so_far), Ordering::Relaxed);
             // The engine reports on the thread doing the work: paused, it waits here, in the
             // middle of an item too.
             p.wait_if_paused();

@@ -2,7 +2,6 @@
 //! and the Windows code that needs the app. The rest of the Windows code is arke-platform's
 //! `windows` module, re-exported here so the app names it as before.
 
-pub(crate) mod exe_follow;
 pub(crate) mod folder_com;
 pub(crate) mod folder_continue;
 pub(crate) mod folder_handler;
@@ -47,25 +46,19 @@ pub(crate) use arke_platform::windows::{
     mouse_hover_time, move_cursor_to, network_drive_roots, os_str_to_wide, os_string_from_wide,
     raw_command_line, read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame,
     shutting_down, snap_to_default_button, supports_mica, system_accent, system_display_locale,
-    text_locale, too_old_for_windows, ui_locale, user_locale_name, webdav_transport,
-    wheel_lines_per_notch, windows_front_to_back, windows_version,
+    text_locale, ui_locale, user_locale_name, webdav_transport, windows_front_to_back,
+    windows_version,
 };
 pub(crate) use arke_platform::windows::{
-    app_id, bitlocker, cloud, devnotify, disk_seeks, dragimage, e_hook, eject, elevation,
-    external_pipe, fast_copy, fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist,
-    long_path, menu, menu_parts, net, open_together, open_with, openinfolder, optical, packaged,
-    pdf, picker, process, program_drop, quick_access, recycle, redirection_guard, registry,
-    shell_drop, shell_new, shell_notify, takeover, taskbar_progress, text, to_explorer, tray,
-    viewsite, virtual_desktop, virtual_drop,
+    app_id, bitlocker, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe,
+    fast_copy, fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, long_path, menu,
+    menu_parts, net, open_together, open_with, openinfolder, optical, packaged, pdf, picker,
+    process, program_drop, quick_access, recycle, redirection_guard, registry, shell_drop,
+    shell_new, shell_notify, takeover, taskbar_progress, text, to_explorer, tray, viewsite,
+    virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
-
-/// Whether watching a whole drive for changes costs nothing until something changes: here it is
-/// one recursive change notification on the drive's root folder, which reads nothing.
-pub(crate) const fn tree_watch_is_free() -> bool {
-    true
-}
 
 use crate::shell::WindowRef;
 use crate::shell::{
@@ -73,8 +66,6 @@ use crate::shell::{
     RegionalPart, Shell, ShellError,
 };
 
-const DRIVE_UNKNOWN: u32 = 0;
-const DRIVE_NO_ROOT_DIR: u32 = 1;
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 const DRIVE_REMOTE: u32 = 4;
@@ -181,6 +172,207 @@ fn set_start_menu(on: bool) -> Result<(), ShellError> {
     set_shortcut(&start_menu_shortcut(&appdata()?), on, "")
 }
 
+/// Name of the scheduled task that starts Arke at sign-in, under Task Scheduler's own "Arke"
+/// folder, where `schtasks` and the Task Scheduler's UI both find it.
+pub(crate) const AUTOSTART_TASK: &str = r"\Arke\Arke";
+
+/// The task's XML: a logon trigger for this user, run with the interactive token (no password, no
+/// administrator) so it lands in the user's session where the tray and the hotkeys are, with every
+/// limit that could hold it back switched off — battery, idle, running time — and a priority above
+/// the default (7), so it wins a moment of CPU against the other programs a sign-in starts.
+fn autostart_task_xml(exe: &std::path::Path, user: &str) -> String {
+    let exe = escape_xml(&exe.display().to_string());
+    let user = escape_xml(user);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Starts Arke in the background at sign-in.</Description>
+    <URI>{AUTOSTART_TASK}</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe}</Command>
+      <Arguments>--background</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    )
+}
+
+/// `text` with what XML can't hold as it is (`&`, `<`, `>`, and both kinds of quote).
+fn escape_xml(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The domain and user name `schtasks` takes in the task's principal (`DOMAIN\name`).
+fn current_user_for_task() -> String {
+    let env = |name: &str| std::env::var(name).unwrap_or_default();
+    let (domain, user) = (env("USERDOMAIN"), env("USERNAME"));
+    if domain.is_empty() {
+        user
+    } else {
+        format!("{domain}\\{user}")
+    }
+}
+
+/// Runs `schtasks` with `args` and no console window, answering what it said when it failed.
+fn schtasks(args: &[&std::ffi::OsStr]) -> Result<(), ShellError> {
+    use std::os::windows::process::CommandExt as _;
+    /// Nothing is shown: this runs while the user isn't looking (`CREATE_NO_WINDOW`).
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("schtasks.exe")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = decode_console(&out.stdout).trim().to_owned() + decode_console(&out.stderr).trim();
+    Err(ShellError::Io(std::io::Error::other(if said.trim().is_empty() {
+        format!("schtasks failed ({})", out.status)
+    } else {
+        said.trim().to_owned()
+    })))
+}
+
+/// What a console program wrote, in the console's own code page — `schtasks` answers in the
+/// system's language (a Chinese Windows writes GBK), which read as UTF-8 came out as `????`.
+fn decode_console(bytes: &[u8]) -> String {
+    use windows::Win32::Globalization::{
+        CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
+    };
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+    // SAFETY: pure conversion; without a buffer it only returns the length needed.
+    let len = unsafe { MultiByteToWideChar(CP_OEMCP, flags, bytes, None) };
+    let Ok(len) = usize::try_from(len) else {
+        return String::from_utf8_lossy(bytes).into_owned();
+    };
+    let mut buf = vec![0u16; len];
+    // SAFETY: pure conversion into buf, which has the length the first call asked for.
+    let n = unsafe { MultiByteToWideChar(CP_OEMCP, flags, bytes, Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0)])
+}
+
+/// Where the Task Scheduler keeps a task's entry (its existence says the task is registered).
+const TASK_CACHE_TREE: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Arke\Arke";
+
+/// The file recording the program the sign-in task points at, beside the log.
+fn autostart_marker() -> Option<std::path::PathBuf> {
+    crate::paths::log_file().and_then(|log| log.parent().map(|dir| dir.join("autostart-task.txt")))
+}
+
+/// Whether the sign-in task is registered already, for this very program: it is checked before
+/// rewriting it, since creating it means a temporary file and a `schtasks.exe` process — on every
+/// launch, and every launch rewrote it.
+fn autostart_task_current(exe: &std::path::Path) -> bool {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    if !reg_key_exists(HKEY_LOCAL_MACHINE, TASK_CACHE_TREE) {
+        return false;
+    }
+    let path = exe.to_string_lossy();
+    autostart_marker()
+        .and_then(|marker| std::fs::read_to_string(marker).ok())
+        .is_some_and(|recorded| recorded.trim().eq_ignore_ascii_case(&path))
+}
+
+/// Creates (from this exe) or deletes the sign-in task. Background thread.
+pub(crate) fn set_autostart_task(on: bool) -> Result<(), ShellError> {
+    let name = std::ffi::OsStr::new(AUTOSTART_TASK);
+    if !on {
+        let marker = autostart_marker();
+        // Nothing to delete is not a failure: the same answer as a task that was there.
+        return match schtasks(&[std::ffi::OsStr::new("/Delete"), std::ffi::OsStr::new("/TN"), name, std::ffi::OsStr::new("/F")]) {
+            Ok(()) => {
+                if let Some(marker) = marker {
+                    let _ = std::fs::remove_file(marker);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                log::info!("autostart task not deleted (it may not exist): {err}");
+                Ok(())
+            }
+        };
+    }
+    let exe = std::env::current_exe()?;
+    if autostart_task_current(&exe) {
+        log::info!("autostart task already registered ({AUTOSTART_TASK}, {exe:?})");
+        return Ok(());
+    }
+    let xml = autostart_task_xml(&exe, &current_user_for_task());
+    // `schtasks` reads the file in the encoding its BOM names: UTF-16LE, so a path outside the
+    // system's code page (a folder named in Chinese, say) still arrives as it is.
+    let path = std::env::temp_dir().join(format!("arke-autostart-{}.xml", std::process::id()));
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&path, bytes)?;
+    let created = schtasks(&[
+        std::ffi::OsStr::new("/Create"),
+        std::ffi::OsStr::new("/TN"),
+        name,
+        std::ffi::OsStr::new("/XML"),
+        path.as_os_str(),
+        std::ffi::OsStr::new("/F"),
+    ]);
+    let _ = std::fs::remove_file(&path);
+    created.map(|()| {
+        if let Some(marker) = autostart_marker() {
+            let _ = std::fs::write(marker, exe.to_string_lossy().as_bytes());
+        }
+        log::info!("autostart task registered ({AUTOSTART_TASK}, {exe:?})");
+    })
+}
+
 /// Removes a shortcut file; one that isn't there is fine.
 pub(crate) fn remove_shortcut(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
@@ -198,7 +390,7 @@ fn set_shortcut(path: &std::path::Path, on: bool, args: &str) -> Result<(), Shel
     if !on {
         return Ok(remove_shortcut(path)?);
     }
-    let exe = crate::paths::own_exe()?;
+    let exe = std::env::current_exe()?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -316,7 +508,6 @@ pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
     Some(crate::ui_stall::UiSample {
         now_ms: read.now_ms,
         since_ms: read.since_ms,
-        cpu_ms: ui_thread_cpu_ms(),
         busy: read.work.map(|work| match work {
             gpui_windows::UiWork::Message(message) => gpui_windows::message_name(message)
                 .map_or(UiWork::EventNumber(message), UiWork::Event),
@@ -324,72 +515,6 @@ pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
             gpui_windows::UiWork::Event(name) => UiWork::Event(name),
         }),
     })
-}
-
-/// The UI thread's handle, opened with query access by [`note_ui_thread`] (the raw value: a
-/// `HANDLE` isn't `Sync`). Kept open for the whole run, since the stall log reads it from then on.
-static UI_THREAD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
-/// Remembers the calling thread as the UI thread, for [`ui_thread_cpu_ms`]. Call on the UI thread
-/// before the stall log's thread starts.
-pub(crate) fn note_ui_thread() {
-    use std::sync::atomic::Ordering;
-    use windows::Win32::System::Threading::{
-        GetCurrentThreadId, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
-    };
-    // SAFETY: a plain call, no pointers.
-    let me = unsafe { GetCurrentThreadId() };
-    // SAFETY: a plain call taking this thread's id; the handle is only stored.
-    if let Ok(handle) = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, me) } {
-        UI_THREAD.store(handle.0 as isize, Ordering::Release);
-    }
-}
-
-/// The CPU time the UI thread has used so far (kernel plus user, ms), from any thread; `None`
-/// before [`note_ui_thread`] or when the system doesn't say. One system call.
-fn ui_thread_cpu_ms() -> Option<u64> {
-    use std::sync::atomic::Ordering;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::Threading::GetThreadTimes;
-    let raw = UI_THREAD.load(Ordering::Acquire);
-    if raw == 0 {
-        return None;
-    }
-    let (mut created, mut exited, mut kernel, mut user) = (
-        FILETIME::default(),
-        FILETIME::default(),
-        FILETIME::default(),
-        FILETIME::default(),
-    );
-    // SAFETY: the handle was opened with query access and is never closed; the four FILETIMEs are
-    // valid for the call.
-    unsafe {
-        GetThreadTimes(
-            HANDLE(raw as *mut std::ffi::c_void),
-            &raw mut created,
-            &raw mut exited,
-            &raw mut kernel,
-            &raw mut user,
-        )
-    }
-    .ok()?;
-    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    // FILETIME ticks are 100 ns.
-    Some((ticks(kernel) + ticks(user)) / 10_000)
-}
-
-/// Runs `f` once the DirectX devices the platform makes ahead exist, or at once when none are
-/// being made (see `third_party/gpui-pre-windows/src/directx_devices.rs`). Returns whether `f` is
-/// still to run. `f` runs on the thread making the devices: keep it short.
-pub(crate) fn when_devices_ready(f: impl FnOnce() + Send + 'static) -> bool {
-    gpui_windows::when_devices_ready(f)
-}
-
-/// Blocks until the UI thread is busy or `timeout` has passed (see
-/// `third_party/gpui-pre-windows/src/ui_activity.rs`); the stall log's thread waits here while
-/// the UI thread idles.
-pub(crate) fn wait_ui_busy(timeout: Option<std::time::Duration>) {
-    gpui_windows::wait_for_busy(timeout);
 }
 
 /// Marks `window` as Arke's on the taskbar, so that pinned it starts a plain `arke.exe` (#589),
@@ -577,15 +702,6 @@ pub(crate) fn clipboard_thread() -> virtual_drop::ComThread {
     virtual_drop::ComThread::ole()
 }
 
-/// While the guard lives, Cancel of `progress` interrupts the call this thread makes into the
-/// program that copied the clipboard's files, and the log says when it keeps the paste waiting
-/// ([`virtual_drop::CancelsCalls`], #1705). On a [`clipboard_thread`]; dropped there.
-pub(crate) fn cancel_source_calls(
-    progress: &std::sync::Arc<crate::shell::OpProgress>,
-) -> virtual_drop::CancelsCalls {
-    virtual_drop::CancelsCalls::on(progress)
-}
-
 /// Asks the program that put files on the clipboard for them, until the result drops
 /// ([`virtual_drop::ask_for_files`]). On a [`clipboard_thread`].
 pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
@@ -708,53 +824,6 @@ pub(crate) fn before_quit() {
     fileops::render_clipboard_on_quit();
     // Remote items (virtual files) can't be read without Arke, so they are taken off instead.
     remote_clip::clear_on_quit();
-}
-
-/// What Windows needs once Arke's last window closes and it waits in the background: clipboard
-/// formats Arke promised and nobody asked for yet are made and put there now, so programs reading
-/// the clipboard meanwhile don't wait for a process in the background (#1888). Doesn't wait;
-/// nothing to do if Arke put no files on the clipboard.
-pub(crate) fn before_background() {
-    fileops::render_clipboard_in_background();
-}
-
-/// No window is open and the background work that could need one is done: the renderer lets go
-/// of the GPU devices once the last window is torn down and while the user is away (the session
-/// locked, the display off, the computer asleep), and with them the graphics driver's threads and
-/// memory (#966). They are made again as the user comes back, or for the next window.
-pub(crate) fn release_gpu() {
-    gpui_windows::release_gpu_when_idle();
-}
-
-/// What else Arke keeps for a user who is there follows the same detector as the GPU: `callback`
-/// runs as the user goes away (`Some`, why: the session locked, the display off, the computer going
-/// to sleep) and as they come back (`None`), on the platform's thread, so it must only hand work
-/// to a thread of its own. Told once the GPU release has been asked for (`release_gpu`).
-pub(crate) fn on_user_presence(callback: impl Fn(Option<&'static str>) + Send + Sync + 'static) {
-    gpui_windows::on_user_presence(callback);
-}
-
-/// A window is asked for: the GPU devices start being made again at once, on another thread, if
-/// they were let go. Any thread.
-pub(crate) fn prepare_gpu() {
-    gpui_windows::prepare_gpu();
-}
-
-/// Whether `window` is minimized: nothing of it is on screen.
-pub(crate) fn is_minimized(window: WindowRef) -> bool {
-    // SAFETY: a plain query of a window handle; a handle that no longer exists answers false.
-    unsafe {
-        windows::Win32::UI::WindowsAndMessaging::IsIconic(windows::Win32::Foundation::HWND(
-            window.raw() as *mut _,
-        ))
-    }
-    .as_bool()
-}
-
-/// Memory is short: `window`, if minimized, gives back what its swap chain holds, and makes it
-/// again when restored. Whether it gave it back now. UI thread.
-pub(crate) fn release_minimized_surface(window: WindowRef) -> bool {
-    gpui_windows::release_minimized_surface(window.raw())
 }
 
 /// Re-reads the Windows settings the widgets follow: "Animation effects" and "Always show
@@ -1261,9 +1330,7 @@ impl Shell for WinShell {
                     volume_label(&root_w).unwrap_or_else(|| t!("drive.local").into_owned()),
                     false,
                 ),
-                // A remembered mapped drive that isn't connected has no root (listed by
-                // `listed_drives`, any provider); named from the stored mapping, like a connected one.
-                DRIVE_REMOTE | DRIVE_UNKNOWN | DRIVE_NO_ROOT_DIR => (
+                DRIVE_REMOTE => (
                     // Like File Explorer: custom label or "share (\\server)"; no network access
                     crate::platform::windows::net::mapped_drive_label(letter)
                         .unwrap_or_else(|| t!("drive.network").into_owned()),
@@ -1468,10 +1535,9 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "open_many must not run on the UI thread"
         );
-        // Files that open with the same program go to it in one call (#747), from whichever
-        // folders they are in (search results, #1979). What starts by itself (programs, scripts,
-        // shortcuts), and paths past `MAX_PATH` (which `open` shortens), open one by one as
-        // before.
+        // Files that open with the same program, in one folder, go to it in one call (#747). What
+        // starts by itself (programs, scripts, shortcuts), and paths past `MAX_PATH` (which
+        // `open` shortens), open one by one as before.
         let groups = crate::shell::open_groups(paths, |path| {
             if crate::shell::runs_itself(path) || path.as_os_str().len() >= 240 {
                 return None;
@@ -1486,23 +1552,25 @@ impl Shell for WinShell {
                 }
                 continue;
             }
-            if open_group(&group) {
-                continue;
-            }
-            // Files from several folders that couldn't go together: each folder's files in one
-            // call, as before #1979, so they never fare worse than they did.
-            let folders = crate::shell::open_groups(&group, |p| p.parent().map(Path::to_path_buf));
-            // One folder: that is what was just tried.
-            let several = folders.len() > 1;
-            for part in folders {
-                if several && part.len() > 1 && open_group(&part) {
-                    continue;
+            match open_together::open_together(&group) {
+                Ok(()) => {
+                    for path in group.iter().filter(|p| records_as_recent(p)) {
+                        // As in `open`: File Explorer lists the files it opens in Recent items.
+                        let file = wide(path.as_os_str());
+                        // SAFETY: file is a NUL-terminated wide path that lives past the call.
+                        unsafe {
+                            SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast()));
+                        }
+                    }
                 }
-                // No default verb for all of them (or the Shell refused): one by one, as
-                // before, so each gets its own error or "Open with" prompt.
-                for path in &part {
-                    if let Err(error) = self.open(path, sort) {
-                        failed.push((path.clone(), error));
+                Err(error) => {
+                    // No default verb for all of them (or the Shell refused): one by one, as
+                    // before, so each gets its own error or "Open with" prompt.
+                    log::debug!("open together failed, opening one by one: {error:?}");
+                    for path in &group {
+                        if let Err(error) = self.open(path, sort) {
+                            failed.push((path.clone(), error));
+                        }
                     }
                 }
             }
@@ -1776,11 +1844,6 @@ impl Shell for WinShell {
         fileops::undo_tracked(undo, owner, progress).map_err(ShellError::from)
     }
 
-    fn recycle_bin_watch_dirs(&self) -> Vec<PathBuf> {
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        crate::platform::windows::recycle::watch_dirs()
-    }
-
     fn recycle_bin(
         &self,
         found: &mut dyn FnMut(Vec<crate::shell::RecycledItem>) -> bool,
@@ -1904,11 +1967,6 @@ impl Shell for WinShell {
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::platform::windows::icons::file_icon(path, size)
-    }
-
-    fn file_icon_again(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        crate::platform::windows::icons::file_icon_again(path, size)
     }
 
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
@@ -2035,11 +2093,6 @@ impl Shell for WinShell {
     fn packaged_item_types(&self, clsid: &str) -> Vec<String> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::platform::windows::packaged::item_types(clsid)
-    }
-
-    fn com_class_registered(&self, clsid: &str) -> bool {
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        crate::platform::windows::packaged::class_registered(clsid)
     }
 
     fn packaged_commands(&self, kind: &str) -> Vec<String> {
@@ -2189,21 +2242,6 @@ impl Shell for WinShell {
             out.push(crate::home::RecentFile { path: target, used });
         }
         out
-    }
-
-    fn recent_items_paths(&self) -> Option<(PathBuf, PathBuf)> {
-        use windows::Win32::UI::Shell::FOLDERID_Recent;
-        /// File Explorer's own jump list, which holds Quick Access's pinned and frequent folders
-        /// (its AppID's hash names the file).
-        const QUICK_ACCESS: &str =
-            r"AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms";
-        debug_assert!(
-            !arke_core::fs::is_ui_thread(),
-            "recent_items_paths must not run on the UI thread"
-        );
-        let dir = known_folder(&FOLDERID_Recent)?;
-        let pins = dir.join(QUICK_ACCESS);
-        Some((dir, pins))
     }
 
     fn remove_recent_file(&self, path: &Path) -> Result<(), ShellError> {
@@ -2868,6 +2906,11 @@ impl Shell for WinShell {
         set_autostart(on)
     }
 
+    fn set_autostart_task(&self, on: bool) -> Result<(), ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        set_autostart_task(on)
+    }
+
     fn set_start_menu(&self, on: bool) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         set_start_menu(on)
@@ -2969,10 +3012,6 @@ impl Shell for WinShell {
 
     fn folder_revisit(&self, slot: u64) {
         crate::platform::windows::folder_visit::revisit(slot);
-    }
-
-    fn beep(&self) {
-        arke_platform::windows::beep();
     }
 
     fn decode_ansi(&self, bytes: &[u8]) -> String {
@@ -3710,23 +3749,6 @@ fn records_as_recent(path: &Path) -> bool {
     !is_lnk(path) && !in_arke_temp(path, &std::env::temp_dir()) && !path.is_dir()
 }
 
-/// Hands `files` to their program in one call (`open_together`) and, when it went, lists them in
-/// Recent items as `open` does. False, with nothing started, when they couldn't go together.
-fn open_group(files: &[PathBuf]) -> bool {
-    if let Err(error) = open_together::open_together(files) {
-        log::debug!("could not open {} files together: {error:?}", files.len());
-        return false;
-    }
-    log::info!("opened {} files together", files.len());
-    for path in files.iter().filter(|p| records_as_recent(p)) {
-        // As in `open`: File Explorer lists the files it opens in Recent items.
-        let file = wide(path.as_os_str());
-        // SAFETY: file is a NUL-terminated wide path that lives past the call.
-        unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast())) };
-    }
-    true
-}
-
 /// Whether `path` is under Arke's folders in `temp`: `Arke` (holds the remote cache, see
 /// `paths::remote_cache_dir`) or `Arke drops` ([`arke_core::path::key`]), not the folder itself.
 /// Pure.
@@ -3856,6 +3878,435 @@ fn set_default_app_dialog(
     }
 }
 
+/// The processes whose program file is `exe`: `exe` is the program's file name, compared without
+/// its folder and ignoring case.
+fn processes_named(exe: &str) -> Vec<u32> {
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::Owned;
+    let mut pids = vec![0u32; 4096];
+    let mut used = 0u32;
+    let bytes = u32::try_from(pids.len() * 4).unwrap_or(u32::MAX);
+    // SAFETY: `pids` is writable for `bytes` bytes; `used` is a valid out pointer.
+    if unsafe { EnumProcesses(pids.as_mut_ptr(), bytes, &raw mut used) }.is_err() {
+        return Vec::new();
+    }
+    pids.truncate(used as usize / 4);
+    let me = std::process::id();
+    let mut found = Vec::new();
+    for pid in pids.into_iter().filter(|&pid| pid != 0 && pid != me) {
+        // SAFETY: plain Win32 call; no pointers.
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            continue;
+        };
+        // SAFETY: the handle is this pass's; closing it once, on drop.
+        let process = unsafe { Owned::new(process) };
+        let mut buf = [0u16; 1024];
+        let mut len = u32::try_from(buf.len()).unwrap_or(0);
+        // SAFETY: `buf` is writable for `len` characters; the handle has query access.
+        let named = unsafe {
+            QueryFullProcessImageNameW(
+                *process,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &raw mut len,
+            )
+        }
+        .is_ok();
+        if !named {
+            continue;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let named = Path::new(&path)
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(exe));
+        if named {
+            found.push(pid);
+        }
+    }
+    found
+}
+
+/// Whether a program is running already, whether it has a window or not (`?`, `docs/launcher.md`,
+/// L-26).
+pub(crate) fn running(exe: &str) -> bool {
+    !processes_named(exe).is_empty()
+}
+
+/// Brings the window of an already running program to the front (`docs/launcher.md`, L-18): `exe`
+/// is the program's file name, compared without its folder and ignoring case. `false` when no such
+/// program has a visible window, which is when it should be started.
+pub(crate) fn activate_running(exe: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    for pid in processes_named(exe) {
+        let mut found = WindowOf {
+            pid,
+            window: Default::default(),
+        };
+        // SAFETY: `found` is valid for the call, and the callback only touches it.
+        let _ = unsafe {
+            EnumWindows(
+                Some(window_of),
+                windows::Win32::Foundation::LPARAM((&raw mut found) as isize),
+            )
+        };
+        if found.window.is_invalid() {
+            continue;
+        }
+        // SAFETY: a window the enumeration handed over; showing it can only fail.
+        unsafe {
+            let _ = ShowWindow(found.window, SW_RESTORE);
+        }
+        // SAFETY: the same window; raising it can only fail.
+        unsafe {
+            let _ = SetForegroundWindow(found.window);
+        }
+        return true;
+    }
+    false
+}
+
+/// Shows `text` in the system's message box, which returns once it is closed: the details ALMRun
+/// shows before running a command in debug mode (`#`, `docs/launcher.md`, L-26). Background thread.
+pub(crate) fn message_box(title: &str, text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let title = wide(std::ffi::OsStr::new(title));
+    let text = wide(std::ffi::OsStr::new(text));
+    // SAFETY: both strings are NUL-terminated and live for the call; there is no owner window.
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            windows::core::PCWSTR(text.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+        );
+    }
+}
+
+/// What the window search looks for, and where it puts what it finds.
+struct WindowOf {
+    pid: u32,
+    window: windows::Win32::Foundation::HWND,
+}
+
+/// Keeps the first visible top-level window of the process the search is for.
+unsafe extern "system" fn window_of(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible};
+    // SAFETY: the pointer is the `WindowOf` the enumeration was given, live for the call.
+    let found = unsafe { &mut *(lparam.0 as *mut WindowOf) };
+    // SAFETY: hwnd was handed to us by the system.
+    if found.window.is_invalid() && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        let mut pid = 0u32;
+        // SAFETY: hwnd is live; pid is a valid out pointer.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+        if pid == found.pid {
+            found.window = hwnd;
+        }
+    }
+    windows::core::BOOL(1)
+}
+
+/// Sends a key sequence to the window in front (`docs/launcher.md`, L-8): keys separated by spaces,
+/// modifiers joined with `+`, as in `ctrl+s` or `alt+f4` or `ctrl+c ctrl+v`.
+pub(crate) fn send_keys(sequence: &str) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
+    };
+    let mut inputs: Vec<INPUT> = Vec::new();
+    for token in sequence.split_whitespace() {
+        let mut parts: Vec<&str> = token.split('+').filter(|part| !part.is_empty()).collect();
+        let Some(key) = parts.pop() else {
+            continue;
+        };
+        let mut modifiers = Vec::new();
+        for part in parts {
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => modifiers.push(VK_CONTROL),
+                "alt" => modifiers.push(VK_MENU),
+                "shift" => modifiers.push(VK_SHIFT),
+                "win" => modifiers.push(VK_LWIN),
+                other => return Err(format!("unknown modifier: {other}")),
+            }
+        }
+        let code = key_code(key).ok_or_else(|| format!("unknown key: {key}"))?;
+        for modifier in &modifiers {
+            inputs.push(key_input(*modifier, false));
+        }
+        inputs.push(key_input(VIRTUAL_KEY(code), false));
+        inputs.push(key_input(VIRTUAL_KEY(code), true));
+        for modifier in modifiers.iter().rev() {
+            inputs.push(key_input(*modifier, true));
+        }
+    }
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: `inputs` is a valid array of that many INPUTs.
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    match usize::try_from(sent) {
+        Ok(sent) if sent == inputs.len() => Ok(()),
+        _ => Err("the system refused some of the keys".to_owned()),
+    }
+}
+
+fn key_input(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+    };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// The virtual-key code of a key named as in [`send_keys`].
+fn key_code(name: &str) -> Option<u16> {
+    let lower = name.to_ascii_lowercase();
+    let mut chars = lower.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if c.is_ascii_alphanumeric() {
+            return Some(u16::from(c.to_ascii_uppercase() as u8));
+        }
+    }
+    if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse::<u16>().ok())
+        && (1..=24).contains(&number)
+    {
+        return Some(0x70 + number - 1);
+    }
+    Some(match lower.as_str() {
+        "enter" | "return" => 0x0D,
+        "tab" => 0x09,
+        "esc" | "escape" => 0x1B,
+        "space" => 0x20,
+        "backspace" => 0x08,
+        "delete" | "del" => 0x2E,
+        "insert" | "ins" => 0x2D,
+        "home" => 0x24,
+        "end" => 0x23,
+        "pageup" | "pgup" => 0x21,
+        "pagedown" | "pgdn" => 0x22,
+        "up" => 0x26,
+        "down" => 0x28,
+        "left" => 0x25,
+        "right" => 0x27,
+        "printscreen" => 0x2C,
+        "pause" => 0x13,
+        "plus" => 0xBB,
+        "minus" => 0xBD,
+        "comma" => 0xBC,
+        "period" => 0xBE,
+        _ => return None,
+    })
+}
+
+/// Acts on a window (`docs/launcher.md`, L-8): `activate`, `minimize`, `maximize` or `close`, then
+/// optionally `:TITLE` to pick a window whose title contains it instead of the one in front.
+pub(crate) fn window_action(action: &str) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        WM_CLOSE,
+    };
+    let (what, title) = action
+        .split_once(':')
+        .map_or((action, None), |(what, title)| (what, Some(title.trim())));
+    let title = title.filter(|title| !title.is_empty());
+    let window = find_window(title).ok_or_else(|| match title {
+        Some(title) => format!("no window titled {title}"),
+        None => "no window in front".to_owned(),
+    })?;
+    match what.trim().to_ascii_lowercase().as_str() {
+        "activate" | "focus" => {
+            // SAFETY: the window was found by the system a moment ago; failing is fine.
+            unsafe {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            // SAFETY: the same window; raising it can only fail.
+            unsafe {
+                let _ = SetForegroundWindow(window);
+            }
+        }
+        "minimize" => {
+            // SAFETY: the same window; failing is fine.
+            unsafe {
+                let _ = ShowWindow(window, SW_MINIMIZE);
+            }
+        }
+        "maximize" => {
+            // SAFETY: the same window; failing is fine.
+            unsafe {
+                let _ = ShowWindow(window, SW_MAXIMIZE);
+            }
+        }
+        "close" => {
+            // SAFETY: the same window; a program that ignores it keeps running.
+            unsafe {
+                let _ = PostMessageW(Some(window), WM_CLOSE, Default::default(), Default::default());
+            }
+        }
+        other => return Err(format!("unknown window action: {other}")),
+    }
+    Ok(())
+}
+
+/// The window `title` names, or the one in front when `title` is `None`: visible top-level windows
+/// only, a title matching without case.
+fn find_window(title: Option<&str>) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow};
+    if title.is_none() {
+        // SAFETY: plain query.
+        let window = unsafe { GetForegroundWindow() };
+        return (!window.is_invalid()).then_some(window);
+    }
+    let mut search = TitleSearch {
+        title,
+        window: Default::default(),
+    };
+    // SAFETY: `search` lives for the call, and the callback only touches it.
+    let _ = unsafe {
+        EnumWindows(
+            Some(window_titled),
+            windows::Win32::Foundation::LPARAM((&raw mut search) as isize),
+        )
+    };
+    (!search.window.is_invalid()).then_some(search.window)
+}
+
+/// What the title search looks for, and where it puts what it finds.
+struct TitleSearch<'a> {
+    title: Option<&'a str>,
+    window: windows::Win32::Foundation::HWND,
+}
+
+/// Stops at the first visible window whose title contains the text.
+unsafe extern "system" fn window_titled(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsWindowVisible};
+    // SAFETY: the pointer is the `TitleSearch` the enumeration was given, live for the call.
+    let search = unsafe { &mut *(lparam.0 as *mut TitleSearch) };
+    // SAFETY: hwnd was handed to us by the system.
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return windows::core::BOOL(1);
+    }
+    let Some(title) = search.title else {
+        return windows::core::BOOL(0);
+    };
+    let mut buf = [0u16; 512];
+    // SAFETY: buf is writable for its length.
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    let found = String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0)]);
+    if !found.to_lowercase().contains(&title.to_lowercase()) {
+        return windows::core::BOOL(1);
+    }
+    search.window = hwnd;
+    windows::core::BOOL(0)
+}
+
+/// The window in front of the user, as its handle and its title: what `%wd` and `%wt` stand for in
+/// a launcher command (docs/launcher.md, L-15). `None` when nothing holds the focus.
+pub(crate) fn foreground_window() -> Option<(isize, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    // SAFETY: plain query; a window closed meanwhile gives 0.
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_invalid() {
+        return None;
+    }
+    let mut title = [0u16; 512];
+    // SAFETY: title is ours and sized for the call, which writes at most its length.
+    let len = unsafe { GetWindowTextW(window, &mut title) };
+    let title = String::from_utf16_lossy(&title[..usize::try_from(len).unwrap_or(0)]);
+    Some((window.0 as isize, title))
+}
+
+/// The folder to start `program` in: `dir` when the command names one, else the folder of the file
+/// itself when `program` is a file, as Windows Explorer starts it. AutoHotkey reads a script's
+/// relative `#Include` from the working folder, so a script added by its full path then finds the
+/// files beside it; a bare program name such as `notepad.exe` starts in Arke's own folder, as before.
+fn launch_directory(program: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        return Some(dir.to_path_buf());
+    }
+    let file = Path::new(program);
+    if !file.is_file() {
+        return None;
+    }
+    file.parent().map(Path::to_path_buf)
+}
+
+/// Starts a launcher command (`docs/launcher.md`, L-8): `program` with `args`, in `dir`, as Windows
+/// starts it (PATH, app execution aliases, shortcuts and file associations all work). `elevated`
+/// asks for administrator rights (`runas`, a UAC prompt); `hidden` starts it without a window.
+/// Returns once it has started, or with Windows' own words for why it did not, which the launcher
+/// shows (L-19). Background thread: `ShellExecuteExW` may take a moment for an alias.
+pub(crate) fn launch_program(
+    program: &str,
+    args: &str,
+    dir: Option<&Path>,
+    elevated: bool,
+    hidden: bool,
+) -> Result<(), String> {
+    let file = wide(program);
+    let params = wide(args);
+    let folder = launch_directory(program, dir);
+    let directory = folder.as_ref().map(|d| wide(d.as_os_str()));
+    let verb = wide("runas");
+    // SAFETY: initializes STA on this background thread; ShellExecuteEx needs COM.
+    let com =
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // Windows' own error dialog would hide why it failed (and stall the UI thread's command).
+        fMask: SEE_MASK_NOASYNC | windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI,
+        lpVerb: if elevated {
+            PCWSTR(verb.as_ptr())
+        } else {
+            PCWSTR::null()
+        },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: if hidden {
+            windows::Win32::UI::WindowsAndMessaging::SW_HIDE.0
+        } else {
+            SW_SHOWNORMAL.0
+        },
+        ..Default::default()
+    };
+    // SAFETY: the string pointers in info are valid for the call.
+    let started = unsafe { ShellExecuteExW(&raw mut info) };
+    if com.is_ok() {
+        // SAFETY: pairs with the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
+    started.map_err(|err| err.message())
+}
+
 /// Starts `program` in `dir` via ShellExecuteEx, which resolves PATH and app execution aliases.
 fn shell_execute(program: &str, args: &str, dir: &Path) -> Result<(), ShellError> {
     let file = wide(program);
@@ -3922,7 +4373,8 @@ fn split_command(line: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod command_tests {
-    use super::{split_command, through_terminal};
+    use super::{launch_directory, split_command, through_terminal};
+    use std::path::Path;
 
     /// PowerShell and cmd go through Windows Terminal with the current folder; others don't.
     #[test]
@@ -3947,6 +4399,25 @@ mod command_tests {
         );
         assert_eq!(through_terminal("code", ".", dir), None);
         assert_eq!(through_terminal("bash", "", dir), None);
+    }
+
+    #[test]
+    fn a_file_starts_in_its_own_folder() {
+        let file = std::env::current_exe().unwrap();
+        let folder = file.parent().unwrap();
+        let program = file.to_string_lossy();
+        assert_eq!(launch_directory(&program, None).as_deref(), Some(folder));
+        assert_eq!(
+            launch_directory(&program, Some(Path::new(r"C:\work"))).as_deref(),
+            Some(Path::new(r"C:\work")),
+            "the command's own folder wins"
+        );
+        assert_eq!(launch_directory("notepad.exe", None), None, "a bare name has none");
+        assert_eq!(
+            launch_directory(r"D:\nowhere\x.ahk", None),
+            None,
+            "a path that is not there is left to Windows to report (L-19)"
+        );
     }
 
     #[test]

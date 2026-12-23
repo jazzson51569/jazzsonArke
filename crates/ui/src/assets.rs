@@ -65,6 +65,9 @@ icons![
     // The List view (#364): names running down a column and on into the next
     ViewFlow => "view-flow",
     Split => "split",
+    // Splitting a pane again: into two side by side, or one above the other
+    SplitVertical => "split-vertical",
+    SplitHorizontal => "split-horizontal",
     Density => "density",
     Preview => "preview",
     Cloud => "cloud",

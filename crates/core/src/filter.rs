@@ -8,12 +8,16 @@
 //!
 //! 100k entries take ~10-20ms, so callers should run it in the background.
 
+use std::path::Path;
+
 use nucleo::Matcher;
 use nucleo::Utf32Str;
 use nucleo::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 
 use crate::entry::Entry;
+use crate::frecency::FrecencySnapshot;
 use crate::index_query::{Query, exact_text, fuzzy_text, has_similar};
+use crate::{path, pinyin, rank};
 
 /// Matching entries in input order. `None` for a blank query, meaning "no filter".
 pub fn filter_entries(entries: &[Entry], query: &str) -> Option<Vec<Entry>> {
@@ -73,8 +77,8 @@ pub struct NameHits {
 /// `dm:`, `type:`...) narrow the list first, then the names that have the name text as typed are
 /// found ([`exact_text`]), as a search of the subfolders finds them. The names that only have its
 /// letters in order follow when `similar` asks for them, or when no name has it as typed. Content
-/// search is not done here (it reads files; see [`crate::content`]), but folders drop out once it
-/// has text; until then all entries are found. `None` when the query is empty, meaning "no filter".
+/// search is not done here (it reads files; see [`crate::content`]), but folders drop out when it
+/// is on. `None` when the query is empty, meaning "no filter".
 pub fn filter_by_query(entries: &[Entry], query: &Query, similar: bool) -> Option<NameHits> {
     if query.is_empty() && query.content.is_none() {
         return None;
@@ -119,6 +123,81 @@ pub fn filter_by_query(entries: &[Entry], query: &Query, similar: bool) -> Optio
     })
 }
 
+/// Orders a filter's hits by how well their names match `text`: the names as typed first, the
+/// `similar` ones that follow them after ([`filter_by_query`]), each part best match first.
+///
+/// Within a part, [`rank::MatchClass`] decides: the whole name, then a name that starts with the
+/// text, then one that holds it, then one that only has its letters in order. A Chinese name is
+/// ranked by its spellings one class below the name itself, so `bg` puts 报告 above a `bg.png`
+/// only through the spelling. Folders come before files, then the items opened or visited most
+/// (`frecency`, [`rank::frecency_bonus`]). Ties keep the order they came in.
+pub fn rank_hits(
+    hits: &mut [Entry],
+    dir: &Path,
+    text: &str,
+    similar: usize,
+    frecency: Option<&FrecencySnapshot>,
+) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let split = hits.len().saturating_sub(similar);
+    let (exact, rest) = hits.split_at_mut(split);
+    rank_segment(exact, dir, text, frecency);
+    rank_segment(rest, dir, text, frecency);
+}
+
+/// `entries` in place, best match first, as [`rank_hits`] orders them.
+fn rank_segment(
+    entries: &mut [Entry],
+    dir: &Path,
+    text: &str,
+    frecency: Option<&FrecencySnapshot>,
+) {
+    if entries.len() < 2 {
+        return;
+    }
+    let key_of = |entry: &Entry| {
+        let bonus = frecency.map_or(0, |snapshot| {
+            rank::frecency_bonus(snapshot.value_of(&path::key(&dir.join(entry.name.as_ref()))))
+        });
+        (
+            class_of(entry.shown_name(), text),
+            u8::from(entry.is_dir_like()),
+            bonus,
+        )
+    };
+    let mut keyed: Vec<((u8, u8, i64), Entry)> =
+        entries.iter().map(|e| (key_of(e), e.clone())).collect();
+    keyed.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (slot, (_, entry)) in entries.iter_mut().zip(keyed) {
+        *slot = entry;
+    }
+}
+
+/// How well `name` matches `text`, as [`rank::MatchClass`] in a byte, best one highest.
+fn class_of(name: &str, text: &str) -> u8 {
+    let mut best = class_rank(rank::match_class(name, text));
+    // Only names with Han characters have spellings, and only ASCII text can match one.
+    if !name.is_ascii() && text.is_ascii() {
+        for spelling in pinyin::spellings(name) {
+            let spelled = class_rank(rank::match_class(&spelling, text));
+            best = best.max(spelled.saturating_sub(1));
+        }
+    }
+    best
+}
+
+/// [`rank::MatchClass`] as a byte, the better class higher.
+const fn class_rank(class: rank::MatchClass) -> u8 {
+    match class {
+        rank::MatchClass::Fuzzy => 0,
+        rank::MatchClass::Contains => 1,
+        rank::MatchClass::Prefix => 2,
+        rank::MatchClass::Exact => 3,
+    }
+}
+
 /// Whether an entry passes the query's filters (not the name text).
 pub fn entry_accepted(query: &Query, entry: &Entry) -> bool {
     let modified = entry
@@ -126,9 +205,8 @@ pub fn entry_accepted(query: &Query, entry: &Entry) -> bool {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     let is_dir = entry.is_dir_like();
-    // Text to find inside files: only files have any. `content:` with no text yet asks for nothing,
-    // and the list stays as it was.
-    if is_dir && query.content_needle().is_some() {
+    // `content:` is still being typed (no text yet): files only, like when it has text.
+    if is_dir && query.content.is_some() {
         return false;
     }
     query.accepts(&entry.name, is_dir, entry.size, modified)
@@ -221,6 +299,46 @@ pub fn rank_paths(candidates: &[String], query: &str) -> Vec<PathMatch> {
                 PathMatch {
                     index,
                     highlights: char_ranges_to_bytes(text, &mut indices),
+                },
+            ))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.index.cmp(&b.1.index)));
+    scored.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Names matching `query` as typed or by their pinyin ([`crate::pinyin::name_indices`]), best score
+/// first, ties in input order. For short lists of names that aren't files: the launcher's commands
+/// (`docs/launcher.md`). Microseconds for thousands of names, so the UI thread is fine.
+///
+/// The names are only read: the launcher passes `&[&str]` borrowed from its commands, which saves
+/// copying every name on each keystroke.
+pub fn rank_names<S: AsRef<str>>(names: &[S], query: &str) -> Vec<PathMatch> {
+    if query.trim().is_empty() {
+        return (0..names.len())
+            .map(|index| PathMatch {
+                index,
+                highlights: Vec::new(),
+            })
+            .collect();
+    }
+    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let mut matcher = Matcher::default();
+    let mut buf = Vec::new();
+    let mut indices = Vec::new();
+    let mut scored: Vec<(u32, PathMatch)> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let name = name.as_ref();
+            indices.clear();
+            let score =
+                pinyin::name_indices(&pattern, name, &mut matcher, &mut buf, &mut indices)?;
+            Some((
+                score,
+                PathMatch {
+                    index,
+                    highlights: char_ranges_to_bytes(name, &mut indices),
                 },
             ))
         })
@@ -367,6 +485,68 @@ mod tests {
         assert_eq!(run("'shw480", true), (Vec::new(), 0));
         assert_eq!(run("ext:avi", true), (owned(&["old 480.avi"]), 0));
         assert_eq!(run("480 ext:txt", false).1, 2);
+    }
+
+    /// Within each part, the best match comes first: the name as typed, a name that starts with
+    /// it, one that holds it, a spelling of a Chinese name; folders before files; then what was
+    /// visited most. Ties keep the folder's order.
+    #[test]
+    fn hits_come_best_match_first() {
+        let file = |name: &str| Entry::new(name, EntryKind::File, 0, None, 0);
+        let folder = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+        let list = vec![
+            file("my-report.txt"),
+            folder("report-old"),
+            file("report.txt"),
+            file("report"),
+            file("report-final.txt"),
+            file("bg.txt"),
+            file("报告.docx"),
+        ];
+        let ranked = |text: &str, frecency: Option<&FrecencySnapshot>| {
+            let query = Query::parse(text, crate::index_query::Clock::default());
+            let mut hits = super::filter_by_query(&list, &query, true).unwrap();
+            super::rank_hits(
+                &mut hits.entries,
+                Path::new(r"C:\docs"),
+                &query.text,
+                hits.similar,
+                frecency,
+            );
+            hits.entries
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            ranked("report", None),
+            owned(&[
+                "report.txt",
+                "report",
+                "report-old",
+                "report-final.txt",
+                "my-report.txt"
+            ])
+        );
+        // A spelling is one class below the name itself: bg.txt comes first.
+        assert_eq!(ranked("bg", None), owned(&["bg.txt", "报告.docx"]));
+        // Frecency orders names that match as well as each other.
+        let pair = vec![file("my-report.txt"), file("old-report.txt")];
+        let mut visits = crate::frecency::Frecency::default();
+        visits.record(Path::new(r"C:\docs\old-report.txt"), false, 1_800_000_000);
+        let snapshot = visits.snapshot(1_800_000_000);
+        let query = Query::parse("report", crate::index_query::Clock::default());
+        let mut hits = super::filter_by_query(&pair, &query, true).unwrap();
+        super::rank_hits(
+            &mut hits.entries,
+            Path::new(r"C:\docs"),
+            &query.text,
+            hits.similar,
+            Some(&snapshot),
+        );
+        let names: Vec<&str> = hits.entries.iter().map(|e| &*e.name).collect();
+        assert_eq!(names, ["old-report.txt", "my-report.txt"]);
     }
 
     /// Asked in one pass, the letters are found in the same names the fuzzy match finds them in.
@@ -570,13 +750,11 @@ mod tests {
             names(&filter_by_query(&list, &q("folder:")).unwrap()),
             ["photos"]
         );
-        // Content search leaves the list as it is until its text is typed, then keeps files only.
-        for blank in ["content:", r#"content:"""#, r#"content:" ""#] {
-            let shown = filter_by_query(&list, &q(blank)).unwrap();
-            assert_eq!(names(&shown), names(&list), "{blank}");
-        }
-        assert!(!entry_accepted(&q("content:x"), &list[0]));
-        assert!(entry_accepted(&q("content:x"), &list[1]));
+        // Content search keeps files only, even before the text is typed.
+        assert_eq!(
+            names(&filter_by_query(&list, &q("content:")).unwrap()).len(),
+            3
+        );
         // Unknown terms stay fuzzy name text (fzf syntax still works).
         assert_eq!(
             names(&filter_by_query(&list, &q("trip !notes")).unwrap()),

@@ -184,10 +184,9 @@ impl SearchBox {
         window.start_window_move();
     }
 
-    /// The text typed (without an IME composition in progress, except a Korean syllable, see
-    /// `TextInput::query_text`).
+    /// The text typed (without an IME composition in progress).
     pub(crate) fn query(&self, cx: &App) -> String {
-        self.input.read(cx).query_text()
+        self.input.read(cx).committed_text()
     }
 
     /// Whether the keyboard is in the box.

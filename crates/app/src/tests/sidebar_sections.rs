@@ -207,7 +207,7 @@ fn the_favorites_heading_sits_above_its_tiles(cx: &mut TestAppContext) {
 #[gpui::test]
 fn network_collapses_to_its_heading(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    change_shares(cx, |shares| *shares = vec![PathBuf::from(r"\\nas\docs")]);
+    change(cx, |st| st.net_places = vec![PathBuf::from(r"\\nas\docs")]);
     refresh(cx);
     let share = format!(
         "sidebar {}",
@@ -421,135 +421,6 @@ fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
     // The active tab didn't change, so it isn't scrolled back to.
     refresh(cx);
     assert!(!tab_shown(cx, 0), "stays where it was paged to");
-}
-
-/// #2275: collapsed with the tabs first, the column has no empty block above the tabs where the
-/// places would be: they follow the buttons at the top, as in the full sidebar, and the line is
-/// under them (not over them).
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_collapsed_sidebar_with_the_tabs_first_has_no_gap_above_them(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    change(cx, |st| {
-        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
-            .map(String::from)
-            .to_vec();
-        st.sidebar_collapsed = true;
-    });
-    open_tabs(&ws, cx, 3);
-    refresh(cx);
-    assert!(drawn(cx, "sidebar-rail"));
-    let toggle = bounds(cx, "sidebar-toggle");
-    let first = bounds(cx, "rail w");
-    // The back and forward buttons and a line sit between them; the block of two empty buttons
-    // that stood in the places' room is gone.
-    assert!(
-        first.top() - toggle.bottom() < px(36.) * 3.5,
-        "the first tab is {:?} under the toggle",
-        first.top() - toggle.bottom()
-    );
-    assert!(drawn(cx, "rail p00"), "the tabs are in the column");
-}
-
-/// #2267: the line under the tabs, when they are first, is as close to them as the line above them
-/// is to the places when they are last, and it can still be dragged where a tab can be dropped.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_line_is_as_close_to_the_tabs_as_to_the_places(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 2);
-    let gap = |cx: &mut VisualTestContext, above: &'static str| {
-        bounds(cx, "sidebar-split").top() - bounds(cx, above).bottom()
-    };
-    let places = gap(cx, "sidebar-places-frame");
-    change(cx, |st| {
-        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
-            .map(String::from)
-            .to_vec();
-    });
-    refresh(cx);
-    let tabs = gap(cx, "sidebar-tabs-frame");
-    assert!((tabs - places).abs() <= px(0.5), "{places:?} -> {tabs:?}");
-    assert!(!drawn(cx, "open-home-rule"), "one line under the tabs");
-
-    let line = bounds(cx, "sidebar-split").center();
-    cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
-    let moved = line + point(px(0.), px(20.));
-    cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
-    cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    assert!(current(cx).sidebar_split > 0., "the line was dragged");
-}
-
-/// #1866: with the tabs first in the sidebar, the line under them sets how tall their list is, as
-/// the line above them does for the places when they are last: it starts with room for several
-/// tabs, dragged it sets the height (saved), and a double click shares the room by itself again.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_line_under_the_first_tabs_sets_their_height(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    change(cx, |st| {
-        st.sidebar_order = ["tabs", "home", "favorites", "this_pc", "network"]
-            .map(String::from)
-            .to_vec();
-    });
-    open_tabs(&ws, cx, 12);
-    assert!(!drawn(cx, "sidebar-places-frame"), "nothing above the tabs");
-    let pitch = crate::theme::h_row_side() + crate::theme::s_2();
-    let before = bounds(cx, "sidebar-tabs-frame");
-    assert!(
-        before.size.height >= pitch * 5. - px(1.),
-        "room for several tabs: {before:?}"
-    );
-
-    let line = bounds(cx, "sidebar-split");
-    assert!(line.top() >= before.bottom() - px(1.), "under the tabs");
-    cx.simulate_mouse_down(line.center(), MouseButton::Left, Modifiers::none());
-    // Up: twelve tabs already fill what they are given, so the line takes room from them.
-    let moved = line.center() - point(px(0.), px(80.));
-    cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
-    refresh(cx);
-    let during = bounds(cx, "sidebar-tabs-frame");
-    assert!(
-        (during.size.height - (before.size.height - px(80.))).abs() <= px(1.),
-        "{before:?} -> {during:?}"
-    );
-    cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    refresh(cx);
-    let saved = current(cx).sidebar_split;
-    assert!(
-        (saved - f32::from(during.size.height)).abs() <= 1.,
-        "saved {saved}"
-    );
-    assert!(
-        (bounds(cx, "sidebar-tabs-frame").size.height - during.size.height).abs() <= px(1.),
-        "stays"
-    );
-
-    // Double-click: shared by itself again.
-    let line = bounds(cx, "sidebar-split").center();
-    click(cx, line);
-    cx.simulate_event(MouseDownEvent {
-        button: MouseButton::Left,
-        position: line,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    cx.simulate_event(MouseUpEvent {
-        button: MouseButton::Left,
-        position: line,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-    });
-    cx.run_until_parked();
-    refresh(cx);
-    assert_eq!(current(cx).sidebar_split, 0.);
-    assert!(
-        (bounds(cx, "sidebar-tabs-frame").size.height - before.size.height).abs() <= px(1.),
-        "back to the start"
-    );
 }
 
 /// The wheel turned `notches` over the tab stack (up is positive: earlier tabs).
@@ -965,59 +836,6 @@ fn the_recycle_bin_and_the_shelf_line_up_with_the_other_rows(cx: &mut TestAppCon
     assert!(
         bounds(cx, "recycle-icon").left() > heading,
         "under the list"
-    );
-}
-
-/// With the Shelf moved above the Recycle Bin and away from the favorites, neither row makes room
-/// for a tree chevron: they line up with the headings' icons, not one row indented (#2040).
-#[gpui::test]
-fn a_shelf_moved_to_the_top_leaves_the_recycle_bin_aligned(cx: &mut TestAppContext) {
-    let (_ws, cx) = window(cx);
-    change(cx, |st| {
-        st.pinned = vec![std::path::PathBuf::from(r"C:\")];
-        st.sidebar_order = [
-            "shelf",
-            "recycle_bin",
-            "home",
-            "favorites",
-            "this_pc",
-            "network",
-            "tabs",
-        ]
-        .map(String::from)
-        .to_vec();
-    });
-    refresh(cx);
-    let heading = bounds(cx, "this-pc-header-icon").left();
-    assert_eq!(bounds(cx, "shelf-icon").left(), heading, "the Shelf");
-    assert_eq!(
-        bounds(cx, "recycle-icon").left(),
-        heading,
-        "the Recycle Bin"
-    );
-
-    // Right under the favorites' list they still line up with its folders.
-    change(cx, |st| {
-        st.sidebar_order = [
-            "home",
-            "favorites",
-            "shelf",
-            "recycle_bin",
-            "this_pc",
-            "network",
-            "tabs",
-        ]
-        .map(String::from)
-        .to_vec();
-    });
-    refresh(cx);
-    assert!(
-        bounds(cx, "shelf-icon").left() > heading,
-        "the Shelf, under the list"
-    );
-    assert!(
-        bounds(cx, "recycle-icon").left() > heading,
-        "the Recycle Bin, under the list"
     );
 }
 

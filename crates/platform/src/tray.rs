@@ -6,6 +6,12 @@
 pub enum TrayCommand {
     /// Open a new window
     Open,
+    /// Show the launcher window (`docs/launcher.md`, L-2)
+    Launcher,
+    /// Import an ALMRun configuration into the launcher (`docs/launcher.md`, L-7)
+    ImportLauncher,
+    /// Show the window that manages the launcher's commands (`docs/launcher.md`, L-2)
+    ManageLauncher,
     /// Switch "Open folders in Arke" (the setting) on or off
     ToggleTakeover,
     /// Quit Arke

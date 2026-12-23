@@ -23,6 +23,13 @@ pub(super) struct Owner {
     opener: Option<EntityId>,
 }
 
+impl Owner {
+    /// The tab was opened just for this page.
+    pub(super) const fn own_tab(&self) -> bool {
+        self.own_tab
+    }
+}
+
 /// The pages open in the window's tabs, each with the tab that owns it: every tab may have its
 /// own Home, and Settings, the Recycle Bin, What's new and the welcome page are open in one tab
 /// at most. Each page's
@@ -577,6 +584,7 @@ impl Workspace {
     /// The window's title: the active tab's folder or page, as the taskbar and tools that read
     /// window titles (Listary, AutoHotkey) see it.
     pub(crate) fn window_title(&self, cx: &App) -> String {
+        let version = crate::build_info::DISPLAY_VERSION;
         let view = self.active_view();
         let page = self
             .page_title(view.entity_id())
@@ -589,12 +597,12 @@ impl Workspace {
             })
             .map(|(title, _)| title);
         if let Some(page) = page {
-            return format!("{page} - Arke");
+            return format!("{page} - Arke {version}");
         }
         let explorer = view.read(cx);
         match explorer.display_path() {
-            Some(_) => format!("{} - Arke", explorer.tab_title()),
-            None => "Arke".into(),
+            Some(_) => format!("{} - Arke {version}", explorer.tab_title()),
+            None => format!("Arke {version}"),
         }
     }
 

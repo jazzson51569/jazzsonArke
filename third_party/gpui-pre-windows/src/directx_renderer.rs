@@ -1,11 +1,7 @@
 use std::{
     ops::Range,
     slice,
-    // Arke: `AtomicUsize` and `Ordering` for `LIVE_RENDERERS`, `LazyLock` for `SwapChainMode`.
-    sync::{
-        Arc, LazyLock, OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result};
@@ -53,11 +49,6 @@ pub(crate) struct DirectXRenderer {
     /// Arke: texture rings other processes share (`gpui::SharedTexture`), opened on this window's
     /// device while frames draw them.
     shared_textures: SharedTextures,
-    /// Arke: whether the swap chain has room for the next frame, shared with the vsync thread
-    /// (see `SwapChainMode`). The same for the renderer's life; its object follows the swap chain.
-    frame_latency: Arc<FrameLatency>,
-    /// Arke: the frame's paths, uploaded from buffers reused between frames.
-    path_buffers: PathBuffers,
 
     width: u32,
     height: u32,
@@ -70,9 +61,6 @@ pub(crate) struct DirectXRenderer {
     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
     /// meaning we lost all the allocated gpu textures and scene resources.
     skip_draws: bool,
-    /// Arke: the window was destroyed and its swap chains and composition let go
-    /// (`release_window_resources`); nothing draws again.
-    released: bool,
 }
 
 /// Direct3D objects
@@ -169,15 +157,9 @@ struct TopBorderVisual {
 
 impl TopBorderVisual {
     fn new(comp_device: &IDCompositionDevice, devices: &DirectXRendererDevices) -> Result<Self> {
-        // Arke: presented once and never waited on, so made as upstream makes it (one pixel).
-        let swap_chain = create_swap_chain_for_composition(
-            &devices.dxgi_factory,
-            &devices.device,
-            1,
-            1,
-            SwapChainMode::Legacy,
-        )
-        .context("Creating the top border swap chain")?;
+        let swap_chain =
+            create_swap_chain_for_composition(&devices.dxgi_factory, &devices.device, 1, 1)
+                .context("Creating the top border swap chain")?;
         unsafe {
             let buffer: ID3D11Texture2D = swap_chain.GetBuffer(0)?;
             let mut view = None;
@@ -253,16 +235,8 @@ impl DirectXRenderer {
             .context("Creating DirectX devices")?;
         let atlas = Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context));
 
-        let frame_latency = FrameLatency::new();
-        let resources = DirectXResources::new(
-            &devices,
-            1,
-            1,
-            hwnd,
-            disable_direct_composition,
-            &frame_latency,
-        )
-        .context("Creating DirectX resources")?;
+        let resources = DirectXResources::new(&devices, 1, 1, hwnd, disable_direct_composition)
+            .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
             .context("Creating DirectX global elements")?;
         // Arke: the shaders are the device's, shared with every other window.
@@ -289,8 +263,6 @@ impl DirectXRenderer {
             "window renderer made in {:.2} ms",
             started.elapsed().as_secs_f64() * 1000.0
         );
-        // Arke: counted until it is dropped (see `live_renderers`).
-        LIVE_RENDERERS.fetch_add(1, Ordering::AcqRel);
 
         Ok(DirectXRenderer {
             hwnd,
@@ -302,51 +274,15 @@ impl DirectXRenderer {
             direct_composition,
             font_info: Self::get_font_info(),
             shared_textures: SharedTextures::default(),
-            frame_latency,
-            path_buffers: PathBuffers::default(),
             width: 1,
             height: 1,
             pending_size: None,
             skip_draws: false,
-            released: false,
         })
-    }
-
-    /// Arke: lets go of what ties this renderer to its window (the composition target and visuals,
-    /// the swap chains, the textures other processes share, the back buffer the shared device
-    /// context may still have bound) while the window still exists: called from `WM_DESTROY`
-    /// (`release_window_resources`). Upstream let them go only as the window's state was dropped,
-    /// in a task after the window was gone (#1409). The device, the atlas and the pipelines go with
-    /// the renderer. Nothing draws after this, and a second call does nothing.
-    pub(crate) fn release_window_resources(&mut self) {
-        if std::mem::replace(&mut self.released, true) {
-            return;
-        }
-        self.pending_size = None;
-        self.drop_surface();
-    }
-
-    /// Arke: drops what this renderer draws to, for a lost device (`handle_device_lost_impl`) and a
-    /// destroyed window (`release_window_resources`): the back buffer unbound from the device
-    /// context the windows share (every frame binds its own target in `pre_draw`, so no other
-    /// window loses anything), the swap chain and its views, the composition target and visuals
-    /// (and the Windows 10 top border's swap chain), and the textures other processes share.
-    fn drop_surface(&mut self) {
-        if let Some(devices) = &self.devices {
-            unsafe { devices.device_context.OMSetRenderTargets(None, None) };
-        }
-        self.resources.take();
-        self.direct_composition.take();
-        self.shared_textures = SharedTextures::default();
     }
 
     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.atlas.clone()
-    }
-
-    /// Arke: for the vsync thread (see `SwapChainMode`).
-    pub(crate) fn frame_latency(&self) -> Arc<FrameLatency> {
-        self.frame_latency.clone()
     }
 
     fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
@@ -417,12 +353,7 @@ impl DirectXRenderer {
                 .swap_chain
                 .Present(0, DXGI_PRESENT(0))
         };
-        // Arke: this frame used the room the vsync thread found in the swap chain.
-        self.frame_latency.presented();
-        result.ok().context("Presenting swap chain failed")?;
-        // Arke: timing the first frame after the devices were let go and made again.
-        crate::frame_presented();
-        Ok(())
+        result.ok().context("Presenting swap chain failed")
     }
 
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -433,10 +364,6 @@ impl DirectXRenderer {
     }
 
     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        // Arke: a window that is gone gets nothing new to draw with (`release_window_resources`).
-        if self.released {
-            return Ok(());
-        }
         let disable_direct_composition = self.direct_composition.is_none();
 
         unsafe {
@@ -447,10 +374,9 @@ impl DirectXRenderer {
                     .log_err();
             }
 
-            // Arke: the shared textures were opened on the lost device; the next frame that draws
-            // them opens them again.
-            self.drop_surface();
+            self.resources.take();
             if let Some(devices) = &self.devices {
+                devices.device_context.OMSetRenderTargets(None, None);
                 devices.device_context.ClearState();
                 devices.device_context.Flush();
                 #[cfg(debug_assertions)]
@@ -458,6 +384,10 @@ impl DirectXRenderer {
                     .context("Failed to report live objects after device lost")
                     .log_err();
             }
+
+            self.direct_composition.take();
+            // Arke: opened on the lost device; the next frame that draws them opens them again.
+            self.shared_textures = SharedTextures::default();
             self.devices.take();
         }
 
@@ -469,7 +399,6 @@ impl DirectXRenderer {
             self.height,
             self.hwnd,
             disable_direct_composition,
-            &self.frame_latency,
         )
         .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
@@ -517,10 +446,6 @@ impl DirectXRenderer {
         // zed#63821
         top_border_height: u32,
     ) -> Result<()> {
-        // Arke: the window is gone (`release_window_resources`).
-        if self.released {
-            return Ok(());
-        }
         if self.skip_draws {
             // skip drawing this frame, we just recovered from a device lost event
             // and so likely do not have the textures anymore that are required for drawing
@@ -837,31 +762,10 @@ impl DirectXRenderer {
 
     /// Arke: gives the swap chain the size `resize` last noted, if any. Called before each frame.
     pub(crate) fn apply_pending_resize(&mut self) -> Result<()> {
-        // Arke: a window that is gone has no swap chain to resize; failing here would invalidate
-        // the devices of every other window.
-        if self.released {
-            self.pending_size = None;
-            return Ok(());
-        }
         match self.pending_size.take() {
             Some(new_size) => self.resize_buffers(new_size),
             None => Ok(()),
         }
-    }
-
-    /// Arke: gives back what the swap chain of a minimized window holds, which draws nothing
-    /// until it is restored: its buffers shrink to one pixel through `resize_buffers` (so they
-    /// are made as every resize makes them), and the depth buffer goes with them. The context is
-    /// flushed so that Direct3D destroys the old buffers now: it does so only on a flush, and a
-    /// minimized window presents nothing that would flush. Restoring the window notes its size
-    /// again (`resize`), and its first frame gives it back to the swap chain. The instance
-    /// buffers and the atlas stay; images in the atlas are let go by the app.
-    pub(crate) fn release_surface(&mut self) -> Result<()> {
-        self.pending_size = None;
-        self.resize_buffers(size(DevicePixels(1), DevicePixels(1)))?;
-        let devices = self.devices.as_ref().context("devices missing")?;
-        unsafe { devices.device_context.Flush() };
-        Ok(())
     }
 
     fn resize_buffers(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
@@ -884,17 +788,15 @@ impl DirectXRenderer {
         // The app might have moved to a monitor that's attached to a different graphics device.
         // When a graphics device is removed or reset, the desktop resolution often changes, resulting in a window size change.
         // But here we just return the error, because we are handling device lost scenarios elsewhere.
-        // Arke: the buffer count and flags the swap chain was made with (see `SwapChainMode`).
-        let mode = SwapChainMode::current();
         unsafe {
             resources
                 .swap_chain
                 .ResizeBuffers(
-                    mode.buffer_count(),
+                    BUFFER_COUNT as u32,
                     width,
                     height,
                     RENDER_TARGET_FORMAT,
-                    mode.flags(),
+                    DXGI_SWAP_CHAIN_FLAG(0),
                 )
                 .context("Failed to resize swap chain")?;
         }
@@ -936,25 +838,24 @@ impl DirectXRenderer {
         }
 
         if !scene.paths.is_empty() {
-            // Arke: into the buffers of the last frame with paths (see `PathBuffers`).
-            let paths = &mut self.path_buffers;
-            paths.fill(&scene.paths);
+            let mut paints = Vec::with_capacity(scene.paths.len());
+            let mut curves = Vec::new();
+            let mut tiles = Vec::new();
+            for path in &scene.paths {
+                path.append_to(&mut paints, &mut curves, &mut tiles);
+            }
 
             self.pipelines.path_tile_pipeline.update_buffer(
                 &devices.device,
                 &devices.device_context,
-                &paths.tiles,
+                &tiles,
             )?;
-            self.pipelines.path_curves.write(
-                &devices.device,
-                &devices.device_context,
-                &paths.curves,
-            )?;
-            self.pipelines.path_paints.write(
-                &devices.device,
-                &devices.device_context,
-                &paths.paints,
-            )?;
+            self.pipelines
+                .path_curves
+                .write(&devices.device, &devices.device_context, &curves)?;
+            self.pipelines
+                .path_paints
+                .write(&devices.device, &devices.device_context, &paints)?;
             let buffers = [
                 self.pipelines.path_curves.view.clone(),
                 self.pipelines.path_paints.view.clone(),
@@ -1279,29 +1180,17 @@ impl DirectXResources {
         height: u32,
         hwnd: HWND,
         disable_direct_composition: bool,
-        // Arke: given the new swap chain's frame latency object (see `SwapChainMode`).
-        frame_latency: &FrameLatency,
     ) -> Result<Self> {
-        let mode = SwapChainMode::current();
         let swap_chain = if disable_direct_composition {
-            create_swap_chain(
-                &devices.dxgi_factory,
-                &devices.device,
-                hwnd,
-                width,
-                height,
-                mode,
-            )?
+            create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
         } else {
             create_swap_chain_for_composition(
                 &devices.dxgi_factory,
                 &devices.device,
                 width,
                 height,
-                mode,
             )?
         };
-        frame_latency.replace(mode.latency_object(&swap_chain));
 
         let (render_target, render_target_view, viewport) =
             create_resources(devices, &swap_chain, width, height)?;
@@ -1543,7 +1432,8 @@ const SHARED_TEXTURE_WAIT_MS: u32 = 8;
 #[derive(Default)]
 struct SharedTextures {
     rings: Vec<SharedRing>,
-    /// Clamps at the edges: the texture's border pixels must not blend in the opposite edge.
+    /// Clamps at the edges: the texture's border pixels must not blend in the opposite edge, as
+    /// the atlas's wrapping sampler would.
     sampler: Option<ID3D11SamplerState>,
 }
 
@@ -1742,12 +1632,11 @@ impl DirectXGlobalElements {
         let batch_params_buffer = create_constant_buffer::<BatchParams>(device)?;
 
         let sampler = unsafe {
-            // zed#67659: clamped, as atlas textures are now sized to a single tile.
             let desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
-                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
-                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressU: D3D11_TEXTURE_ADDRESS_WRAP,
+                AddressV: D3D11_TEXTURE_ADDRESS_WRAP,
+                AddressW: D3D11_TEXTURE_ADDRESS_WRAP,
                 MipLODBias: 0.0,
                 MaxAnisotropy: 1,
                 ComparisonFunc: D3D11_COMPARISON_ALWAYS,
@@ -1930,10 +1819,6 @@ impl<T> PipelineState<T> {
             device_context.VSSetShaderResources(0, Some(texture));
             device_context.PSSetShaderResources(0, Some(texture));
             device_context.DrawInstanced(4, instance_count, 0, 0);
-            // zed#67659: a view left bound holds its atlas texture after the atlas let it go.
-            let unbound = [None];
-            device_context.VSSetShaderResources(0, Some(&unbound));
-            device_context.PSSetShaderResources(0, Some(&unbound));
         }
         Ok(())
     }
@@ -2004,26 +1889,7 @@ impl Drop for DirectXRenderer {
         if let Some(devices) = &self.devices {
             report_live_objects(&devices.device).ok();
         }
-        // Arke: the frame latency object goes with the swap chain. The vsync thread may still
-        // hold the window for a moment; with no object it no longer waits for this one.
-        self.frame_latency.replace(None);
-        // Arke: with the last one gone, nothing but the platform holds the devices, which may then
-        // go (`release_gpu_if_idle`). The renderer's own objects are released as this returns,
-        // before the posted check runs.
-        if LIVE_RENDERERS.fetch_sub(1, Ordering::AcqRel) == 1 {
-            crate::last_renderer_gone();
-        }
     }
-}
-
-/// Arke: window renderers made and not yet dropped. A closed window's renderer can outlive the
-/// window's close message (it goes with the last reference to the window, held by a task that
-/// runs after), so this, not the list of windows, says when the devices are no longer in use.
-static LIVE_RENDERERS: AtomicUsize = AtomicUsize::new(0);
-
-/// Arke: see [`LIVE_RENDERERS`].
-pub(crate) fn live_renderers() -> usize {
-    LIVE_RENDERERS.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -2036,8 +1902,6 @@ fn create_swap_chain_for_composition(
     device: &ID3D11Device,
     width: u32,
     height: u32,
-    // Arke: see `SwapChainMode`.
-    mode: SwapChainMode,
 ) -> Result<IDXGISwapChain1> {
     let desc = DXGI_SWAP_CHAIN_DESC1 {
         Width: width,
@@ -2049,12 +1913,12 @@ fn create_swap_chain_for_composition(
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: mode.buffer_count(),
+        BufferCount: BUFFER_COUNT as u32,
         // Composition SwapChains only support the DXGI_SCALING_STRETCH Scaling.
         Scaling: DXGI_SCALING_STRETCH,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-        Flags: mode.flags().0 as u32,
+        Flags: 0,
     };
     Ok(unsafe { dxgi_factory.CreateSwapChainForComposition(device, &desc, None)? })
 }
@@ -2065,8 +1929,6 @@ fn create_swap_chain(
     hwnd: HWND,
     width: u32,
     height: u32,
-    // Arke: see `SwapChainMode`.
-    mode: SwapChainMode,
 ) -> Result<IDXGISwapChain1> {
     use windows::Win32::Graphics::Dxgi::DXGI_MWA_NO_ALT_ENTER;
 
@@ -2080,11 +1942,11 @@ fn create_swap_chain(
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: mode.buffer_count(),
+        BufferCount: BUFFER_COUNT as u32,
         Scaling: DXGI_SCALING_NONE,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-        Flags: mode.flags().0 as u32,
+        Flags: 0,
     };
     let swap_chain =
         unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;
@@ -2427,83 +2289,7 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-/// Arke: how a window's swap chain is made. Every `CreateSwapChain*` and `ResizeBuffers` of a
-/// window's swap chain takes its buffer count and flags from here, so the two can't disagree
-/// (`ResizeBuffers` fails when the flags differ from the swap chain's).
-///
-/// Waitable (the default): two buffers, a frame latency waitable object and a maximum frame
-/// latency of one frame. The vsync thread ticks a window only when its swap chain has room for a
-/// frame (`FrameLatency`), so a frame is never drawn to wait behind one that isn't shown yet, and
-/// with at most one frame queued a third buffer has nothing to hold: it is one window-sized
-/// buffer less (4 bytes a pixel) for every window.
-///
-/// Legacy, with `ARKE_SWAP_CHAIN_LEGACY` set (to anything): the swap chain as it was, three
-/// buffers, no waitable object and the default maximum latency (three frames). **A development
-/// aid for measuring the two against each other, not a setting**; like `ARKE_RENDER_WARP`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SwapChainMode {
-    Waitable,
-    Legacy,
-}
-
-pub(crate) const LEGACY_SWAP_CHAIN: &str = "ARKE_SWAP_CHAIN_LEGACY";
-
-impl SwapChainMode {
-    /// Read once per process, so every swap chain is made, and resized, the same way.
-    pub(crate) fn current() -> Self {
-        static MODE: LazyLock<SwapChainMode> = LazyLock::new(|| {
-            let mode = SwapChainMode::new(std::env::var_os(LEGACY_SWAP_CHAIN).is_some());
-            if mode == SwapChainMode::Legacy {
-                log::info!("Legacy swap chains ({LEGACY_SWAP_CHAIN} is set)");
-            }
-            mode
-        });
-        *MODE
-    }
-
-    fn new(legacy: bool) -> Self {
-        if legacy {
-            SwapChainMode::Legacy
-        } else {
-            SwapChainMode::Waitable
-        }
-    }
-
-    /// One buffer on the screen and one drawn into is all a queue of one frame uses; the legacy
-    /// swap chain keeps upstream's three.
-    pub(crate) fn buffer_count(self) -> u32 {
-        match self {
-            SwapChainMode::Waitable => 2,
-            SwapChainMode::Legacy => 3,
-        }
-    }
-
-    pub(crate) fn flags(self) -> DXGI_SWAP_CHAIN_FLAG {
-        match self {
-            SwapChainMode::Waitable => DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-            SwapChainMode::Legacy => DXGI_SWAP_CHAIN_FLAG(0),
-        }
-    }
-
-    /// The swap chain's frame latency waitable object, with the latency set to one frame.
-    /// `None` for the legacy swap chain, or if it can't be had (the vsync thread then ticks the
-    /// window as before).
-    fn latency_object(self, swap_chain: &IDXGISwapChain1) -> Option<LatencyObject> {
-        if self != SwapChainMode::Waitable {
-            return None;
-        }
-        let made = (|| -> Result<LatencyObject> {
-            let swap_chain: IDXGISwapChain2 = swap_chain.cast()?;
-            // One frame queued at most: drawing ahead of the screen only delays what it shows.
-            unsafe { swap_chain.SetMaximumFrameLatency(1) }?;
-            let handle = unsafe { swap_chain.GetFrameLatencyWaitableObject() };
-            anyhow::ensure!(!handle.is_invalid(), "no handle");
-            Ok(LatencyObject::new(handle))
-        })();
-        made.context("Getting the swap chain's frame latency waitable object")
-            .log_err()
-    }
-}
+const BUFFER_COUNT: usize = 3;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;
@@ -2925,51 +2711,6 @@ mod tests {
         Ok(())
     }
 
-    // Arke: the waitable swap chain by default, the legacy one only when asked for.
-    #[test]
-    fn swap_chain_mode_buffer_count_and_flags() {
-        let waitable = SwapChainMode::new(false);
-        assert_eq!(waitable, SwapChainMode::Waitable);
-        assert_eq!(waitable.buffer_count(), 2);
-        assert_eq!(
-            waitable.flags(),
-            DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
-        );
-
-        let legacy = SwapChainMode::new(true);
-        assert_eq!(legacy, SwapChainMode::Legacy);
-        assert_eq!(legacy.buffer_count(), 3);
-        assert_eq!(legacy.flags(), DXGI_SWAP_CHAIN_FLAG(0));
-    }
-
-    // Arke: a waitable swap chain has its object and room for the first frame, and resizes with
-    // the flags it was made with (`ResizeBuffers` refuses others).
-    #[test]
-    fn waitable_swap_chain_has_room_and_resizes() -> Result<()> {
-        let Some(device) = warp_device() else {
-            return Ok(());
-        };
-        let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
-        for mode in [SwapChainMode::Waitable, SwapChainMode::Legacy] {
-            let swap_chain = create_swap_chain_for_composition(&factory, &device, 64, 64, mode)?;
-            let latency = FrameLatency::new();
-            let object = mode.latency_object(&swap_chain);
-            assert_eq!(object.is_some(), mode == SwapChainMode::Waitable);
-            latency.replace(object);
-            assert!(latency.room().is_ok());
-            unsafe {
-                swap_chain.ResizeBuffers(
-                    mode.buffer_count(),
-                    128,
-                    96,
-                    RENDER_TARGET_FORMAT,
-                    mode.flags(),
-                )
-            }?;
-        }
-        Ok(())
-    }
-
     // Arke: frames without opaque rectangles go without a depth buffer, so this must find every
     // quad the shader's opaque pass draws.
     #[test]
@@ -3003,51 +2744,6 @@ mod tests {
             ..opaque
         };
         assert!(!is_opaque_rectangle(&gradient));
-    }
-
-    /// Arke (#1409): a window's renderer lets go of its composition and swap chains as the window
-    /// is destroyed. Asked to resize or draw after that, it does nothing, and fails in no way that
-    /// would invalidate the devices every other window draws with.
-    #[test]
-    fn a_released_renderer_neither_resizes_nor_draws() -> Result<()> {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
-        };
-        let devices = DirectXDevices::new()?;
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                windows::core::w!("STATIC"),
-                None,
-                WS_OVERLAPPED,
-                0,
-                0,
-                64,
-                64,
-                None,
-                None,
-                None,
-                None,
-            )
-        }?;
-        // A session without composition can't make the renderer at all: nothing to test there.
-        let Ok(mut renderer) = DirectXRenderer::new(hwnd, &devices, false) else {
-            unsafe { DestroyWindow(hwnd) }?;
-            return Ok(());
-        };
-        renderer.release_window_resources();
-        assert!(renderer.resources.is_none());
-        assert!(renderer.direct_composition.is_none());
-
-        renderer.resize(size(DevicePixels(32), DevicePixels(32)));
-        renderer.apply_pending_resize()?;
-        assert_eq!((renderer.width, renderer.height), (1, 1), "nothing resized");
-        renderer.draw(&Scene::default(), WindowBackgroundAppearance::Opaque, 0)?;
-        // Once is enough; the window's own drop comes later and finds nothing left to do.
-        renderer.release_window_resources();
-        unsafe { DestroyWindow(hwnd) }?;
-        drop(renderer);
-        Ok(())
     }
 
     #[test]

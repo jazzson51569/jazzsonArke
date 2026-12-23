@@ -197,7 +197,7 @@ impl Service {
         let mounts = self.reread_mounts();
         let mount = mounts.of(root)?.clone();
         if !mount.followable() {
-            log::info!("{} ({}): not followed", root.display(), mount.fs_type);
+            log::info!("{} ({}): not followed", root.display(), mount.fstype);
             return None;
         }
         // Changes made before now are in no journal: a new one.
@@ -207,7 +207,7 @@ impl Service {
                 Some(volume.log.lock().cursor())
             }
             Err(err) => {
-                log::warn!("can't follow {} ({}): {err}", root.display(), mount.fs_type);
+                log::warn!("can't follow {} ({}): {err}", root.display(), mount.fstype);
                 None
             }
         }
@@ -230,7 +230,7 @@ impl Service {
                 fan.mark_file_system(&whole.point)?;
                 (whole.clone(), None)
             }
-            None if mount.fs_type == "btrfs" => self.mount_top(mount, &fan)?,
+            None if mount.fstype == "btrfs" => self.mount_top(mount, &fan)?,
             None => {
                 // A bind mount of a folder: what's outside it can't be opened through it, and
                 // isn't where Arke looks anyway.
@@ -339,10 +339,10 @@ impl Service {
                     let mounts = self.mounts();
                     gathered.add(changes.into_iter().filter_map(|change| {
                         let inner = volume.marked.inner(&change.path)?;
-                        Some(Change::at(
-                            mounts.visible(&volume.marked, &inner, &ours)?,
-                            change.moved_in,
-                        ))
+                        Some(Change {
+                            path: mounts.visible(&volume.marked, &inner, &ours)?,
+                            moved_in: change.moved_in,
+                        })
                     }));
                 } else {
                     log::warn!("{}: too many changes at once, starting anew", volume.key);
@@ -603,7 +603,10 @@ mod tests {
     use super::*;
 
     fn change(path: &str, moved_in: bool) -> Change {
-        Change::at(path, moved_in)
+        Change {
+            path: PathBuf::from(path),
+            moved_in,
+        }
     }
 
     #[test]

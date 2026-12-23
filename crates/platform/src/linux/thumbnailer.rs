@@ -246,7 +246,9 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 /// `picture` written as a PNG.
 fn encode_png(picture: &Thumbnail) -> Option<Vec<u8>> {
     let image = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba.clone())?;
-    arke_core::thumbs::to_png(&image).ok()
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
 }
 
 // ─── The cache

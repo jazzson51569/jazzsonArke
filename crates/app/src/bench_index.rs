@@ -122,7 +122,6 @@ fn measure() -> Result<Report, BenchError> {
         Arc::new(|| true),
         defaults.search_skip_build_dirs,
         defaults.search_excluded,
-        crate::global_search::default_exclusions(true, &defaults.search_defaults_added_back),
     );
 
     let started = Instant::now();

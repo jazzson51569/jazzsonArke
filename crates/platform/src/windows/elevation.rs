@@ -12,7 +12,11 @@
 //!
 //! When the shell itself runs as administrator (UAC off, the built-in Administrator account), the
 //! whole session is elevated: that is the normal environment there, and Arke starts as usual,
-//! resident included.
+//! resident included. A start with Windows runs before Explorer does, so a shell that isn't there
+//! yet is waited for ([`shell_waiting`]); read too early it said "no shell" and the sign-in launch
+//! gave up without a window, a resident process or a line in the log.
+
+use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::Security::{
@@ -79,11 +83,32 @@ pub fn plan() -> Plan {
     if !is_elevated() {
         return Plan::Normal;
     }
-    let plan = decide(true, super::redirection_guard::relaunched(), shell());
+    let plan = decide(true, super::redirection_guard::relaunched(), shell_waiting());
     if plan == Plan::Normal {
         log::info!("running as administrator like the desktop shell: starting as usual");
     }
     plan
+}
+
+/// How long a shell that isn't there yet is waited for at startup, and how often it is looked at.
+/// Started with Windows, Arke runs before Explorer does: deciding on the moment it started said
+/// "no shell" for a session that has one a moment later, and the sign-in launch then gave up
+/// without a window, a resident process or even a line in the log.
+const SHELL_WAIT: Duration = Duration::from_secs(10);
+const SHELL_POLL: Duration = Duration::from_millis(100);
+
+/// [`shell`], waiting while there is no shell window at all: that is what a start with Windows
+/// sees, not what the session will have.
+fn shell_waiting() -> Shell {
+    let mut waited = Duration::ZERO;
+    loop {
+        let shell = shell();
+        if shell != Shell::Missing || waited >= SHELL_WAIT {
+            return shell;
+        }
+        std::thread::sleep(SHELL_POLL);
+        waited += SHELL_POLL;
+    }
 }
 
 /// An elevated Arke ([`plan`] isn't [`Plan::Normal`]) that would become resident: starts again

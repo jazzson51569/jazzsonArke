@@ -90,7 +90,6 @@ pub(crate) use text::{TextDoc, TextUpdate};
 pub(crate) use video::SEEK_STEP;
 #[cfg(test)]
 pub(crate) use video::VideoShown;
-pub(crate) use zoom::SvgSharp;
 
 /// Delay after the cursor stops before reading, so holding an arrow key doesn't read every row. The
 /// test clock doesn't advance on its own, so tests skip the delay.
@@ -563,12 +562,6 @@ impl Explorer {
             return;
         }
         let Some((path, entry)) = self.preview_target() else {
-            // A delete in Quick Look has cleared the selection and waits for the list to lose the
-            // item, which then selects the next one: Quick Look stays open for it (it closes by
-            // the check below once that finds nothing left).
-            if self.quick_look.open && self.awaited.reselect.is_some() {
-                return;
-            }
             // Quick Look with nothing to show draws nothing, but left switched on it would pop up
             // again on the next plain click (which moves the cursor). Close it for real.
             self.close_quick_look(cx);
@@ -695,13 +688,6 @@ impl Explorer {
             }
             AppEvent::ZoomImage { generation, image } => {
                 p.handle_zoom_image(generation, image, cx);
-            }
-            AppEvent::ZoomSvg {
-                generation,
-                parsed,
-                sharp,
-            } => {
-                p.handle_zoom_svg(generation, parsed, sharp, cx);
             }
             AppEvent::PreviewFolderTotal { generation, total } => {
                 p.handle_folder_total(generation, total, cx);
@@ -1001,7 +987,6 @@ impl Explorer {
                     this.fit_view_column(crate::prefs::ViewColumn::Current, window, cx);
                 } else {
                     crate::prefs::set_preview_width(None, cx);
-                    crate::prefs::set_preview_room(None, cx);
                     this.preview_edge.resized = true;
                     this.save_preview_width(cx);
                 }
@@ -1038,15 +1023,14 @@ impl Explorer {
         let Some((from, start)) = self.preview_edge.drag_start else {
             return;
         };
-        let input = self.fit_input(self.measured.paper_width, self.measured.screen.0.width);
-        let (room, shared_room) = match self.pane.preview_host {
-            Some(shared) if self.hosts_shared_preview() => (shared.room, shared.content),
-            _ => (super::layout::preview_room(&input), input.bar),
+        let room = match self.pane.preview_host {
+            Some(shared) if self.hosts_shared_preview() => shared.room,
+            _ => super::layout::preview_room(
+                &self.fit_input(self.measured.paper_width, self.measured.screen.0.width),
+            ),
         };
         let width = (start + from - x).clamp(super::layout::preview_min(), room);
         crate::prefs::set_preview_width(Some(width), cx);
-        // The width is kept as a share of the room it was dragged in (see `layout::user_width`).
-        crate::prefs::set_preview_room(Some(shared_room), cx);
         self.preview_edge.resized = true;
         cx.notify();
     }
@@ -1057,16 +1041,9 @@ impl Explorer {
             return;
         }
         let width = crate::prefs::stored_preview_width();
-        let room = crate::prefs::stored_preview_room();
-        log::info!("preview pane width: {width:?} of {room:?}");
+        log::info!("preview pane width: {width:?}");
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |st| {
-                    st.preview_width = width;
-                    st.preview_room = room;
-                },
-                cx,
-            );
+            store.update(|st| st.preview_width = width, cx);
         });
         cx.notify();
     }

@@ -22,28 +22,6 @@ const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// in a new tab anyway.
 const LOCKED_PROBE_WAIT: Duration = Duration::from_millis(500);
 
-/// A pane that wants the list of places (the sidebar's drives and folders).
-pub(crate) struct PlacesTarget {
-    shell: Arc<dyn crate::shell::Shell>,
-    tx: flume::Sender<AppEvent>,
-}
-
-/// Reads the places once, on a thread of its own, and gives the same list to every pane in
-/// `targets`: a drive coming or going used to be read again by each pane of each tab of each
-/// window, each asking every drive for its volume, space and cloud root.
-pub(crate) fn reload_places_of(targets: Vec<PlacesTarget>) {
-    let Some(first) = targets.first() else {
-        return;
-    };
-    let shell = Arc::clone(&first.shell);
-    spawn_thread("places", move || {
-        let places = shell.load_places();
-        for target in targets {
-            let _ = target.tx.send(AppEvent::Places(places.clone()));
-        }
-    });
-}
-
 impl Explorer {
     /// Path to show right now: the target while navigating, so feedback is immediate.
     pub(crate) fn display_path(&self) -> Option<&Path> {
@@ -52,16 +30,6 @@ impl Explorer {
             .map(|p| p.path.as_path())
             .or_else(|| self.model.as_ref().map(|m| m.path.as_path()))
             .or_else(|| self.failed.as_ref().map(|f| f.path.as_path()))
-    }
-
-    /// This pane shows where the folder shortcut `shortcut` leads, having gone through it.
-    pub(crate) fn reached_through(&self, shortcut: &Path) -> bool {
-        let Some(here) = self.display_path() else {
-            return false;
-        };
-        self.shortcut_origins
-            .iter()
-            .any(|(from, to)| same_folder(from, shortcut) && same_folder(to, here))
     }
 
     pub(crate) fn current_path(&self) -> Option<&Path> {
@@ -102,32 +70,14 @@ impl Explorer {
     }
 
     /// The folder's name for its tab: the folder name (`C:\` for drive roots, the share name for
-    /// `\server\share`), the name given to a mapped drive or network place, or a known folder's
-    /// own name wherever it was moved to (#1820).
+    /// `\server\share`), or the name given to a mapped drive or network place.
     pub(crate) fn folder_title(&self) -> SharedString {
         match self.display_path() {
-            Some(p) => self
-                .place_name(p)
+            Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
                 .unwrap_or_else(|| tab_title_for(p))
                 .into(),
             None => "Arke".into(),
         }
-    }
-
-    /// The name a place has of its own: one given to a mapped drive or network place, or a
-    /// known folder's (Desktop, Downloads...), where the user keeps it, or the name its
-    /// `desktop.ini` gives it, as the list showed it. Every place that names a folder (tab,
-    /// window title, path bar, columns) asks here (#1820, #2125).
-    pub(crate) fn place_name(&self, path: &Path) -> Option<String> {
-        crate::place_names::shown_name(&self.display.place_names, path)
-            .or_else(|| self.known.name_of(path).map(str::to_owned))
-            .or_else(|| self.localized.of(path).map(str::to_owned))
-    }
-
-    /// What a folder is called: [`Self::place_name`], else as [`crate::place_names::folder_name`].
-    pub(crate) fn path_label(&self, path: &Path) -> String {
-        self.place_name(path)
-            .unwrap_or_else(|| crate::place_names::folder_name(path))
     }
 
     /// Sends a navigation request and returns immediately. The switch happens when the first result
@@ -157,12 +107,6 @@ impl Explorer {
         // Remote URLs and places in archives in one spelling (`Path::join` adds backslashes), so
         // history and the sidebar compare them right.
         let path = arke_core::site::canonical(path);
-        // A saved search (`*.search-ms`) has no folder to list: the shell runs it, whatever opened
-        // it (a row, the path bar, a favorite).
-        if kind != NavKind::Refresh && arke_core::path::is_saved_search(&path) {
-            self.open_file_elsewhere(path, cx);
-            return;
-        }
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav { path, select });
@@ -310,7 +254,6 @@ impl Explorer {
             self.close_quick_look(cx);
         }
         self.probe_disc(&path, cx);
-        self.watch_held_up(generation, path.clone(), cx);
         self.pending = Some(PendingNav {
             generation,
             path,
@@ -319,7 +262,6 @@ impl Explorer {
             folder_view,
             fresh: false,
         });
-        self.typeahead.reset();
         self.loading_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LOADING_DELAY).await;
             let _ = this.update(cx, |this, cx| {
@@ -605,12 +547,12 @@ impl Explorer {
         });
     }
 
-    /// Where a read of the places is delivered for this pane, see [`reload_places_of`].
-    pub(crate) fn places_target(&self) -> PlacesTarget {
-        PlacesTarget {
-            shell: Arc::clone(&self.services.shell),
-            tx: self.events_tx.clone(),
-        }
+    pub(crate) fn reload_places(&self) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("places", move || {
+            let _ = tx.send(AppEvent::Places(shell.load_places()));
+        });
     }
 
     /// State for the sidebar nav buttons: (can go back, can go forward, can refresh).
@@ -917,14 +859,8 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
-        // A page over the pane is what the user sees: it is refreshed too, not only the folder
-        // under it (#1881).
-        if let Some(page) = self.page {
-            cx.emit(ExplorerEvent::RefreshPage(page));
-        }
         self.folder_sizes.invalidate();
         self.refresh_asked_sizes(cx);
-        crate::media::MediaStore::reread_icons(cx);
         self.revisit_cloud_folder();
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).

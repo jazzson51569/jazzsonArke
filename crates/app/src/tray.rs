@@ -18,9 +18,11 @@ pub(crate) fn install_tray(
     store: &gpui::Entity<settings::SettingsStore>,
 ) {
     if std::env::var_os("ARKE_NO_TRAY").is_some() {
+        log::info!("tray: ARKE_NO_TRAY is set, no icon");
         return;
     }
     let Some(commands) = platform::tray::install() else {
+        log::warn!("tray: the notification area could not be set up, no icon");
         return;
     };
     // The setting can turn it off: add or remove when settings load or change. This runs on every
@@ -32,9 +34,11 @@ pub(crate) fn install_tray(
             return;
         }
         if !platform::tray::set_visible(on) {
-            log::warn!("cannot add notification area icon");
+            log::warn!("cannot add notification area icon (setting says {on})");
         } else if on {
             log::info!("notification area icon added");
+        } else {
+            log::info!("notification area icon hidden by the setting");
         }
     };
     show(store.read(cx).settings.tray_icon);
@@ -59,6 +63,19 @@ pub(crate) fn install_tray(
                             cx.activate(true);
                         }
                     }
+                }
+                platform::tray::TrayCommand::Launcher => {
+                    platform::tray::apply_activation_token(cx);
+                    crate::launcher_window::open(cx);
+                    cx.activate(true);
+                }
+                platform::tray::TrayCommand::ImportLauncher => {
+                    crate::launcher_window::pick_and_import(cx);
+                }
+                platform::tray::TrayCommand::ManageLauncher => {
+                    platform::tray::apply_activation_token(cx);
+                    crate::launcher_manager::open(cx);
+                    cx.activate(true);
                 }
                 platform::tray::TrayCommand::ToggleTakeover => {
                     settings::SettingsStore::global(cx).update(cx, |store, cx| {

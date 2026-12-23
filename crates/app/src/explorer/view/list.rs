@@ -30,7 +30,7 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, NamePress, RenamePlace, copy_flash, date_cell, hit_location, kind_icon,
+    KnownHere, NamePress, RenamePlace, RowFill, copy_flash, date_cell, hit_location, kind_icon,
     lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
     video_badge,
 };
@@ -38,7 +38,7 @@ use super::decor::{Decoration, Marks};
 use super::name_text::NameText;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::media::{ItemPicture, MediaKey};
+use crate::media::MediaKey;
 use crate::prefs::Col;
 use crate::press_guard::is_double_click;
 use crate::shell::KnownFolder;
@@ -63,6 +63,20 @@ fn tail_items(item: Pixels) -> usize {
     }
     // A handful at most (3 rows, or one tile row), so the cast can't truncate.
     (list_tail() / item).ceil() as usize
+}
+
+/// `path` with its middle taken out, as Listary shows the folder under an item: the first folders
+/// and the last ones (which say where the item is), with "…" standing for the rest.
+fn elide_middle(path: &str) -> String {
+    const HEAD: usize = 12;
+    const TAIL: usize = 30;
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= HEAD + TAIL + 1 {
+        return path.to_owned();
+    }
+    let head: String = chars[..HEAD].iter().collect();
+    let tail: String = chars[chars.len() - TAIL..].iter().collect();
+    format!("{head}…{tail}")
 }
 
 /// Scrollbar width (subtracted when computing grid columns, and kept under the List view's rows)
@@ -298,7 +312,7 @@ impl Explorer {
             };
         }
         self.display_path()
-            .map_or_default(|path| self.path_label(path))
+            .map_or_default(crate::place_names::folder_name)
     }
 
     fn row_shell(
@@ -318,6 +332,8 @@ impl Explorer {
             self.drop_dir(ix)
         };
         let height = self.row_height();
+        // The filter results: Listary's rows, filled whole and divided by a hairline.
+        let flat = self.filter_two_lines();
         // Details rows end with their last column, like the header above (the list is blank past
         // it); the column view's rows span the list.
         let width = self.measured.cols.map(|c| c.row);
@@ -334,6 +350,7 @@ impl Explorer {
             is_cursor,
             focused,
             drop_ok.as_ref().map(Rc::clone),
+            if flat { RowFill::Whole } else { RowFill::Gapped },
         );
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
@@ -349,9 +366,15 @@ impl Explorer {
             .debug_selector(move || format!("row-{ix}"))
             .group(group)
             .relative()
-            .map(|d| match width {
-                Some(w) => d.w(w).flex_none(),
-                None => d.w_full(),
+            .map(|d| {
+                if flat {
+                    d.w_full()
+                } else {
+                    match width {
+                        Some(w) => d.w(w).flex_none(),
+                        None => d.w_full(),
+                    }
+                }
             })
             .h(height)
             .flex()
@@ -359,6 +382,7 @@ impl Explorer {
             .pl(layout::row_pad_l())
             .pr(layout::row_pad_r())
             .gap(layout::col_gap())
+            .when(flat, |d| d.border_b_1().border_color(theme::line()))
             .child(wash)
     }
 
@@ -536,6 +560,10 @@ impl Explorer {
 
     /// `tips`: which of the rows get a tooltip with their whole name (names cut off in the column
     /// view and the List view).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row, written once for every view that draws it"
+    )]
     pub(in crate::explorer) fn render_rows(
         &mut self,
         range: Range<usize>,
@@ -565,6 +593,12 @@ impl Explorer {
         let columns = self.columns_active();
         // The List view's rows are the name alone.
         let cells = !columns && !self.flow_active();
+        // The filter results, drawn as Listary draws them: the name over the folder it is in.
+        let two_lines = self.filter_two_lines();
+        let folder = SharedString::from(
+            self.current_path()
+                .map_or_else(String::new, |path| elide_middle(&path.display().to_string())),
+        );
         let rows = range
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
@@ -583,7 +617,8 @@ impl Explorer {
                     .then(|| self.item_checkbox(ix, is_selected, cx));
                 // Where an input method's composition shows (`list_ime.rs`).
                 let ime_anchor = (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
-                self.row_shell(ix, is_selected, is_cursor, focused, cx)
+                let row = self
+                    .row_shell(ix, is_selected, is_cursor, focused, cx)
                     .when_some(decor.tip(), |d, tip| {
                         d.tooltip(crate::workspace::tooltip(tip))
                     })
@@ -593,27 +628,84 @@ impl Explorer {
                     .map(|row| self.tree_a11y(ix, entry, row, cx))
                     .map(|row| decor.dress(row))
                     // Just copied: a flash over the row's wash, under its content.
-                    .children(copied.map(|serial| copy_flash(serial, false)))
-                    .child(
-                        self.name_block()
-                            .children(check)
-                            .child(self.tree_lead(
-                                ix,
-                                entry,
-                                decor.visual(
+                    .children(copied.map(|serial| copy_flash(serial, false)));
+                if two_lines {
+                    // Listary's row: the name (matches marked in the accent's color) over the
+                    // folder it is in, the second line dimmed; white on the accent's fill once
+                    // selected, where the mark goes.
+                    let ink = if is_selected {
+                        theme::on_signal()
+                    } else {
+                        theme::text()
+                    };
+                    let sub = if is_selected {
+                        theme::on_signal()
+                    } else {
+                        theme::text_muted()
+                    };
+                    let mark = (!is_selected).then(theme::signal);
+                    return row
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(theme::s_12())
+                                .children(check)
+                                .child(decor.visual(
                                     entry,
                                     theme::icon(),
                                     theme::icon(),
                                     self.measured.ui_scale,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .justify_center()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_color(ink)
+                                                .child(decor.filter_name(mark)),
+                                        )
+                                        .when(!folder.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(theme::fs_12())
+                                                    .text_color(sub)
+                                                    .child(folder.clone()),
+                                            )
+                                        }),
                                 ),
-                                cx,
-                            ))
-                            .child(self.name_column(ix, entry, rename_input, &decor, cx)),
-                    )
-                    .when(columns, |d| d.children(Self::column_row_tail(entry)))
-                    .when(cells, |d| d.children(self.detail_cells(entry)))
-                    .children(ime_anchor)
-                    .into_any_element()
+                        )
+                        .children(ime_anchor)
+                        .into_any_element();
+                }
+                row.child(
+                    self.name_block()
+                        .children(check)
+                        .child(self.tree_lead(
+                            ix,
+                            entry,
+                            decor.visual(
+                                entry,
+                                theme::icon(),
+                                theme::icon(),
+                                self.measured.ui_scale,
+                            ),
+                            cx,
+                        ))
+                        .child(self.name_column(ix, entry, rename_input, &decor, cx)),
+                )
+                .when(columns, |d| d.children(Self::column_row_tail(entry)))
+                .when(cells, |d| d.children(self.detail_cells(entry)))
+                .children(ime_anchor)
+                .into_any_element()
             })
             .collect();
         if let Some(bench) = self.bench.as_mut() {
@@ -630,7 +722,7 @@ impl Explorer {
         range: Range<usize>,
         thumbnails: bool,
         cx: &mut Context<Self>,
-    ) -> Vec<Option<ItemPicture>> {
+    ) -> Vec<Option<Arc<RenderImage>>> {
         self.folder_sizes_shown(entries, range.clone(), cx);
         self.cloud_items_shown(entries, range.clone(), cx);
         let Some(dir) = self.current_path().map(Path::to_path_buf) else {
@@ -647,18 +739,16 @@ impl Explorer {
             .filter(|_| self.media_is_local(&dir, cx));
         // Known folders (Desktop, Downloads...) show their own icon instead (#915). Those found by
         // their desktop.ini are marked folders, which show none anyway.
-        let known = folder_px.map(|_| KnownHere::new(&dir, &self.known));
-        // System icons come at the size they are drawn at, so they map 1:1 onto screen pixels: a
-        // program's or a shortcut's own as big as a thumbnail (#2315).
-        let (icon, own) = if thumbnails {
-            let tile = self.tile();
-            (tile.icon, tile.image)
-        } else {
-            (theme::icon(), theme::icon())
-        };
-        let source_px =
-            |side| crate::media::icon_source_px(f32::from(side), self.measured.ui_scale);
-        let (icon_px, own_px) = (source_px(icon), source_px(own));
+        let known = folder_px.map(|_| KnownHere::new(&dir, &self.places));
+        // System icons come at the size they are drawn at, so they map 1:1 onto screen pixels.
+        let icon_px = crate::media::icon_source_px(
+            f32::from(if thumbnails {
+                self.tile().icon
+            } else {
+                theme::icon()
+            }),
+            self.measured.ui_scale,
+        );
         // A shortcut to a picture shows the picture's thumbnail (#1660): only the shortcuts among
         // the items wanted are looked at, and the files read only where thumbnails are.
         let wanted_span =
@@ -680,7 +770,7 @@ impl Explorer {
                 } else {
                     MediaKey::unread(&dir, e, thumb_px.is_some())
                 };
-                key.map(|k| k.with_icon_sizes(icon_px, own_px))
+                key.map(|k| k.with_icon_px(icon_px))
             })
         };
         let keys: Vec<Option<MediaKey>> = range.clone().map(key).collect();
@@ -699,7 +789,7 @@ impl Explorer {
         let media = self.media.read(cx);
         // A thumbnail decoded for another icon size stands in until this size's arrives.
         keys.iter()
-            .map(|k| k.as_ref().and_then(|k| media.picture(k)))
+            .map(|k| k.as_ref().and_then(|k| media.get_or_nearby(k)))
             .collect()
     }
 
@@ -778,7 +868,7 @@ impl Explorer {
         &mut self,
         entries: &[Entry],
         items: impl Iterator<Item = usize>,
-        images: &[Option<ItemPicture>],
+        images: &[Option<Arc<RenderImage>>],
         icon: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Option<Arc<RenderImage>>> {
@@ -828,7 +918,7 @@ impl Explorer {
         let Some(dir) = dir else {
             return Vec::new();
         };
-        let here = KnownHere::new(dir, &self.known);
+        let here = KnownHere::new(dir, &self.places);
         let media = self.media.read(cx);
         let by_ini = media.knows_folders();
         if here.is_empty() && !by_ini {
@@ -846,12 +936,7 @@ impl Explorer {
                 if !(by_ini && marked) {
                     return None;
                 }
-                let path = dir.join(&*entry.name);
-                // The place a known folder left is an ordinary folder, whatever it says (#1820).
-                if self.known.is_vacated(&path) {
-                    return None;
-                }
-                media.known_folder(&path)
+                media.known_folder(&dir.join(&*entry.name))
             })
             .collect()
     }
@@ -1682,6 +1767,60 @@ impl Explorer {
             .child(location)
     }
 
+    /// The filter results' heading, where Listary heads its lists: what is searched in, and how
+    /// many items matched, in a badge at the end. `None` when nothing is filtered.
+    fn filter_header(&self) -> Option<impl IntoElement> {
+        if !self.filter_two_lines() {
+            return None;
+        }
+        let count = self.view().map_or(0, |view| view.len());
+        let label = self.display_path().map_or_else(
+            || t!("list.here").into_owned(),
+            |path| {
+                t!(
+                    "search.results_in",
+                    place = crate::place_names::folder_name(path)
+                )
+                .into_owned()
+            },
+        );
+        let badge = if count > 999 {
+            "999+".to_owned()
+        } else {
+            count.to_string()
+        };
+        Some(
+            div()
+                .debug_selector(|| "filter-header".to_owned())
+                .flex_none()
+                .h(theme::h_header())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme::s_8())
+                .pl(layout::row_pad_l())
+                .pr(layout::row_pad_r())
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_subtle())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .px(theme::s_6())
+                        .rounded(theme::r_4())
+                        .bg(theme::wash())
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(SharedString::from(badge)),
+                ),
+        )
+    }
+
     /// List content: rows, tiles, search results, or the empty/loading state.
     #[expect(clippy::too_many_lines, reason = "one match over every list state")]
     fn list_body(&mut self, focused: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1728,7 +1867,7 @@ impl Explorer {
             }
         } else {
             let view_len = self.view().map(|v| v.len());
-            let body = match &self.model {
+            match &self.model {
                 _ if self.blank_disc.is_some() && view_len.unwrap_or(0) == 0 => {
                     Self::blank_disc_page(cx)
                 }
@@ -1780,20 +1919,20 @@ impl Explorer {
                     let list = self.flow_list(view_len.unwrap_or(0), focused, window, cx);
                     self.with_similar_below(list, focused, cx)
                 }
-                Some(_) => self.details_list(view_len.unwrap_or(0), focused, cx),
+                Some(_) => {
+                    let list = self.details_list(view_len.unwrap_or(0), focused, cx);
+                    if self.columns_active() {
+                        self.render_strip(list, cx)
+                    } else {
+                        list
+                    }
+                }
                 None if self.failed.is_some() => match &self.failed {
                     Some(failed) => self.render_failed(failed, cx),
                     None => message(t!("list.cannot_show").to_string().into()),
                 },
                 None if self.error.is_some() => message(t!("list.cannot_show").to_string().into()),
                 None => message(t!("info.loading").to_string().into()),
-            };
-            // The levels above stay beside whatever the folder has to say, too: that it is empty,
-            // or that nothing matches.
-            if self.model.is_some() && self.columns_active() {
-                self.render_strip(body, cx)
-            } else {
-                body
             }
         }
     }
@@ -1810,6 +1949,8 @@ impl Explorer {
         let focused = self.list_focus.is_focused(window);
         self.measured.ui_scale = window.scale_factor();
         let body = self.list_body(focused, window, cx);
+        // The filter results' heading, in place of the columns' (which they don't show).
+        let filter_header = self.filter_header();
         let count = if self.search.mode {
             self.search.results.as_ref().map_or(0, |r| r.hits.len())
         } else {
@@ -1904,6 +2045,13 @@ impl Explorer {
             .on_action(cx.listener(|this, _: &super::super::LookOpenWith, _, cx| {
                 this.look_open_with_key(cx);
             }))
+            .children(filter_header)
+            // A view without a column header still closes its pane from the corner; Details has
+            // the same ✕ at the end of its Name header.
+            .when(
+                self.pane.split && self.view_mode != ViewMode::Details,
+                |d| d.child(Self::pane_close_overlay(cx)),
+            )
             .child(body)
             .children(self.render_marquee(cx))
             // A drag resting near the top or bottom scrolls the list; near either side in the

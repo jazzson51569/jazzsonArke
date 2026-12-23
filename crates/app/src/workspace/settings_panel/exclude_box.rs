@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::index_service::IndexSet;
+use arke_core::index_service::IndexService;
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window, div, prelude::*,
 };
@@ -82,7 +82,7 @@ pub(super) fn exclude(st: &mut Settings, folder: &Path) {
 fn find(
     typed: &str,
     fs: &dyn arke_core::Fs,
-    index: Option<&IndexSet>,
+    index: Option<&IndexService>,
     settings: &Settings,
 ) -> Vec<PathBuf> {
     let path = Path::new(typed);

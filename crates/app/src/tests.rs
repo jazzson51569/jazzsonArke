@@ -37,7 +37,6 @@ mod arrange;
 mod blank_disc;
 mod check_over_thumbnail;
 mod click_parity;
-mod column_labels;
 mod column_view;
 mod compress;
 mod confirm_keys;
@@ -58,7 +57,6 @@ mod focus_back_by_size;
 mod folder_merge;
 mod folder_views;
 mod follow_rename;
-mod held_up;
 mod idle;
 mod integration_api;
 mod item_decoration;
@@ -72,7 +70,6 @@ mod list_view;
 mod live_preview_save;
 #[cfg(windows)]
 mod live_recycle;
-mod live_search;
 mod made_undo;
 mod menu_content;
 mod menu_customize;
@@ -125,7 +122,6 @@ mod tab_drag;
 mod tab_menu;
 mod tab_strip;
 mod tabs;
-mod taken_name;
 mod tests_columns;
 mod tests_commands;
 mod tests_home_favorites;
@@ -396,8 +392,6 @@ struct FakeShell {
     menu_extended: Mutex<Vec<bool>>,
     /// Packaged apps' commands: class id and the item types their manifest names.
     packaged_types: Mutex<Vec<(String, Vec<String>)>>,
-    /// Class ids of programs that are not on this PC any more (every other class is registered).
-    unregistered: Mutex<Vec<String>>,
     /// Items added at the end of the whole Windows menu.
     extra_menu: Mutex<Vec<crate::shell::ShellMenuEntry>>,
     /// Class ids blocked for File Explorer (`Shell Extensions\Blocked`, #731).
@@ -443,9 +437,6 @@ struct FakeShell {
     recycle_error: Mutex<Option<String>>,
     /// Bin listings started.
     recycle_listings: std::sync::atomic::AtomicUsize,
-    /// The folders the page watches for the bin ([`Shell::recycle_bin_watch_dirs`]); asked at each
-    /// listing, so a test can add a drive's after the page opened.
-    recycle_watch: Mutex<Vec<PathBuf>>,
     purged: Mutex<Vec<String>>,
     /// While set, permanently deleting each Recycle Bin item waits for a message on it.
     purge_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -509,10 +500,6 @@ struct FakeShell {
     /// Windows' recent files list, newest first, and the limit Arke asked for.
     recent: Mutex<Vec<crate::home::RecentFile>>,
     recent_limit: Mutex<Option<usize>>,
-    /// How many times the recent files were read.
-    recent_reads: std::sync::atomic::AtomicUsize,
-    /// Where the recent items are kept, to watch (`None`: not files, read at every activation).
-    recent_items: Mutex<Option<(PathBuf, PathBuf)>>,
     /// The files taken off the recent list (`remove_recent_file`).
     recent_removed: Mutex<Vec<PathBuf>>,
     /// Windows' "Show recently used files" is off.
@@ -534,8 +521,6 @@ struct FakeShell {
     folder_visits: Mutex<Vec<(u64, Option<PathBuf>)>>,
     /// Panes whose announced folder was shown again (F5).
     folder_revisits: Mutex<Vec<u64>>,
-    /// Times the system's default sound was played (`beep`).
-    beeps: std::sync::atomic::AtomicUsize,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The items each read of provider states asked about (`cloud_item_states`), the ones that
     /// read as uploading, and the folders that read as holding something online-only.
@@ -609,10 +594,6 @@ struct FakeShell {
     windows_ejects: Mutex<Vec<PathBuf>>,
     /// The shell has no eject of its own to offer, as on Linux (`ejects_with_windows`).
     no_windows_eject: std::sync::atomic::AtomicBool,
-    /// The shell has no chooser for a type's default app, as on Linux (`sets_default_app`).
-    pub(crate) no_default_app_change: std::sync::atomic::AtomicBool,
-    /// The shell can't connect to SMB shares, as on Linux (`connects_smb`).
-    pub(crate) no_smb: std::sync::atomic::AtomicBool,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Texts the fake shell knows as places that aren't file-system folders (`is_namespace_path`).
@@ -646,27 +627,16 @@ struct FakeShell {
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
     /// The system's permission prompt is answered no: nothing runs as administrator.
     refuse_elevation: std::sync::atomic::AtomicBool,
-    /// The disk operations work on, where a test needs it (`tests/taken_name.rs`): a rename onto
-    /// a name something else has there is refused, and a settled move and its undo are done.
-    disk: Mutex<Option<Arc<FakeFs>>>,
 }
 
 impl FakeShell {
-    /// A rename refused like a delete is (`fail_delete` names the item), or because something else
-    /// has the name on `disk`: nothing changes.
+    /// A rename refused like a delete is (`fail_delete` names the item): nothing changes.
     fn refused_rename(&self, op: &FileOp) -> Option<ShellError> {
-        let FileOp::Rename { path, new_name } = op else {
+        let FileOp::Rename { path, .. } = op else {
             return None;
         };
         let failing = self.fail_delete.lock().clone();
-        let (reason, holders) = failing
-            .into_iter()
-            .find(|(f, _, _)| f == path)
-            .map(|(_, reason, holders)| (reason, holders))
-            .or_else(|| {
-                let taken = self.finds_taken(path, new_name);
-                taken.then(|| (FailReason::NameTaken, Vec::new()))
-            })?;
+        let (_, reason, holders) = failing.into_iter().find(|(f, _, _)| f == path)?;
         self.ops.lock().push(op.clone());
         let failed = vec![crate::shell::ItemFailure {
             path: path.clone(),
@@ -676,20 +646,6 @@ impl FakeShell {
             code: None,
         }];
         Some(ShellError::Items { failed })
-    }
-
-    /// Whether something else than `path` has the name `new_name` on `disk`; `false` without one.
-    /// Waits for `op_gate` first.
-    fn finds_taken(&self, path: &Path, new_name: &str) -> bool {
-        let disk = self.disk.lock().clone();
-        let Some(fs) = disk else {
-            return false;
-        };
-        let gate = self.op_gate.lock().clone();
-        if let Some(gate) = gate {
-            let _ = gate.recv();
-        }
-        taken_name::has_another(&fs, path, new_name)
     }
 
     /// A recycle of items that don't all fit the Recycle Bin (`fail_delete` says which), as the
@@ -895,10 +851,6 @@ impl Shell for FakeShell {
         if !denied.is_empty() {
             return (Err(ShellError::Items { failed: denied }), None);
         }
-        let disk = self.disk.lock().clone().filter(|_| op.is_move());
-        if let Some(fs) = disk {
-            return (Ok(OpOutcome::Done), taken_name::run_settled(&fs, op));
-        }
         let losing = self.lose_properties.lock().clone();
         let (lost, kept): (Vec<_>, Vec<_>) = op
             .items
@@ -966,11 +918,8 @@ impl Shell for FakeShell {
         if gate.is_some() {
             // What the copy engine's progress sink reports: its own units, and items as they
             // finish.
-            progress.set_work(arke_platform::types::Work {
-                done: 1,
-                total: 4,
-                in_bytes: false,
-            });
+            progress.work_total.store(4, Ordering::Relaxed);
+            progress.work_done.store(1, Ordering::Relaxed);
             progress.done.store(1, Ordering::Relaxed);
         }
         self.elevated.lock().push(op.clone());
@@ -1201,19 +1150,7 @@ impl Shell for FakeShell {
             "undo called on the UI thread"
         );
         self.undone.lock().push(undo.clone());
-        let disk = self.disk.lock().clone();
-        if let Some(fs) = disk {
-            taken_name::put_back(&fs, undo);
-        }
         Ok(OpOutcome::Done)
-    }
-
-    fn recycle_bin_watch_dirs(&self) -> Vec<PathBuf> {
-        assert!(
-            !arke_core::fs::is_ui_thread(),
-            "bin folders asked on the UI thread"
-        );
-        self.recycle_watch.lock().clone()
     }
 
     fn recycle_bin(
@@ -1337,7 +1274,9 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "recycle_purge called on the UI thread"
         );
-        progress.set_work_total(items.len() as u64, false);
+        progress
+            .work_total
+            .store(items.len() as u64, Ordering::Relaxed);
         let failing = self.fail_delete.lock().clone();
         let gate = self.purge_gate.lock().clone();
         let mut failed = Vec::new();
@@ -1362,7 +1301,7 @@ impl Shell for FakeShell {
                 self.purged.lock().push(item.name.clone());
                 progress.done.fetch_add(1, Ordering::Relaxed);
             }
-            progress.add_work_done(1);
+            progress.work_done.fetch_add(1, Ordering::Relaxed);
         }
         if failed.is_empty() {
             Ok(OpOutcome::Done)
@@ -1631,15 +1570,6 @@ impl Shell for FakeShell {
             .filter(|(c, _)| c.eq_ignore_ascii_case(clsid))
             .flat_map(|(_, t)| t.clone())
             .collect()
-    }
-
-    fn com_class_registered(&self, clsid: &str) -> bool {
-        assert!(!arke_core::fs::is_ui_thread());
-        !self
-            .unregistered
-            .lock()
-            .iter()
-            .any(|c| c.eq_ignore_ascii_case(clsid))
     }
 
     fn packaged_commands(&self, kind: &str) -> Vec<String> {
@@ -1985,16 +1915,6 @@ impl Shell for FakeShell {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn connects_smb(&self) -> bool {
-        !self.no_smb.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn sets_default_app(&self) -> bool {
-        !self
-            .no_default_app_change
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!arke_core::fs::is_ui_thread());
         if self.blank_discs.lock().iter().any(|d| d == root) {
@@ -2239,10 +2159,6 @@ impl Shell for FakeShell {
         self.folder_revisits.lock().push(slot);
     }
 
-    fn beep(&self) {
-        self.beeps.fetch_add(1, Ordering::Relaxed);
-    }
-
     fn recent_files_enabled(&self) -> bool {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2258,16 +2174,7 @@ impl Shell for FakeShell {
             "recent files read on the UI thread"
         );
         *self.recent_limit.lock() = Some(limit);
-        self.recent_reads.fetch_add(1, Ordering::Relaxed);
         self.recent.lock().clone()
-    }
-
-    fn recent_items_paths(&self) -> Option<(PathBuf, PathBuf)> {
-        assert!(
-            !arke_core::fs::is_ui_thread(),
-            "recent items asked for on the UI thread"
-        );
-        self.recent_items.lock().clone()
     }
 
     fn remove_recent_file(&self, path: &Path) -> Result<(), ShellError> {
@@ -2938,8 +2845,8 @@ fn purge_job(cx: &mut VisualTestContext) -> Option<(crate::op_center::JobState, 
                 (
                     job.state.clone(),
                     job.done_items(),
-                    job.progress.work().done,
-                    job.progress.work().total,
+                    job.progress.work_done.load(Ordering::Relaxed),
+                    job.progress.work_total.load(Ordering::Relaxed),
                 )
             })
     })
@@ -3166,29 +3073,6 @@ fn settings(cx: &mut VisualTestContext) -> crate::settings::Settings {
     })
 }
 
-/// Changes the Network list (the session's, `session_state.rs`) with `f`, and tells what draws
-/// it, as opening a share does.
-fn change_shares(cx: &mut VisualTestContext, f: impl FnOnce(&mut Vec<PathBuf>)) {
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.state.change(|st| f(&mut st.net_places));
-            cx.notify();
-        });
-    });
-    cx.run_until_parked();
-}
-
-/// The recent folders, the last session and the window places as kept now (`session_state.rs`).
-fn session_state(cx: &mut VisualTestContext) -> crate::session_state::SessionState {
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .state
-            .get()
-            .clone()
-    })
-}
-
 /// Test probe: every `\\` path is on the network and the server offers these shares.
 struct SharesProbe(Vec<arke_core::net::Share>);
 
@@ -3258,6 +3142,7 @@ fn saved_tab(path: &str, home: bool) -> crate::settings::SessionTab {
         panes: vec![PathBuf::from(path)],
         active_pane: 0,
         ratio: 0.5,
+        layout: None,
         pinned: false,
         name: None,
         synced: false,

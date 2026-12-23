@@ -74,7 +74,7 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
         move |button, hitbox, window, _| {
             let Some(hitbox) = hitbox else {
                 if last && CLOSE_EDGE_HOVERED.swap(false, Ordering::Relaxed) {
-                    crate::redraw::after_this_frame(window);
+                    window.refresh();
                 }
                 return;
             };
@@ -85,7 +85,7 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
             let lit = in_edge(window);
             // Close's icon color is chosen at render: draw once more when this changes it.
             if last && CLOSE_EDGE_HOVERED.swap(lit, Ordering::Relaxed) != lit {
-                crate::redraw::after_this_frame(window);
+                window.refresh();
             }
             if lit {
                 let color = if last {

@@ -13,8 +13,8 @@ use super::{
     ATTR_DIRECTORY, ATTR_HIDDEN, ATTR_NOT_HERE, ATTR_SYSTEM, BuildProgress, BuildRules, FLAG_CLOUD,
     FLAG_DIR, FLAG_HIDDEN, FLAG_LINK, FLAG_PRUNED, IN_SKIPPED, Index, Lister, NO_PARENT, Node,
     RULE_SKIPPED, RootDrive, RootFailure, SKIPPED_CLUSTER, SKIPPED_UNKNOWN, SKIPPED_WORDS,
-    attr_byte, cloud_file, descends_into, is_skipped_dir, lists_into, path_key, roots_label,
-    unix_secs,
+    attr_byte, cloud_file, descends_into, is_build_dir, is_skipped_dir, lists_into, path_key,
+    roots_label, unix_secs,
 };
 use crate::entry::{Entry, EntryKind};
 use crate::fs::Fs;
@@ -161,52 +161,21 @@ impl Lanes {
 
 /// Where a walk stays inside its roots. On Unix a root's folders on another file system (a disk
 /// mounted below it, `/proc`, `/sys`) are not entered, and never `/proc`, `/sys`, `/dev` or
-/// `/run`, whatever they are mounted from; on Windows nothing is held back. The exception is a
-/// btrfs file system, whose subvolumes each have a device number of their own: the subvolumes of
-/// the root's file system that are mounted below the root are entered (once each, never
-/// snapshots or the top level), see `mounts::Mounts::walk_plan`. Linux's tree watcher
+/// `/run`, whatever they are mounted from; on Windows nothing is held back. Linux's tree watcher
 /// keeps to the same folders (`tree_watch.rs`).
 pub(crate) struct Boundary {
-    /// Each root with what is on it; roots that can't be read are left out.
+    /// Each root and the device (`st_dev`) it is on; roots that can't be read are left out.
     #[cfg(unix)]
-    roots: Vec<Scope>,
-}
-
-/// One root of a [`Boundary`].
-#[cfg(unix)]
-struct Scope {
-    root: PathBuf,
-    /// The devices (`st_dev`) the walk may be on: the root's, and those of the subvolumes mounted
-    /// below it that it enters.
-    devs: Vec<u64>,
-    /// Mount points below the root that show what the walk reaches anyway, or must stay out
-    /// (see `mounts::WalkPlan::skip`). Usually empty.
-    skip: std::collections::HashSet<PathBuf>,
+    roots: Vec<(PathBuf, u64)>,
 }
 
 #[cfg(unix)]
 impl Boundary {
-    /// Reads the mount table once for all the folders the walk will ask about.
     pub(crate) fn of(roots: &[PathBuf]) -> Self {
         use std::os::unix::fs::MetadataExt as _;
-        let table = crate::mounts::Mounts::read().unwrap_or_default();
-        let dev_of = |dir: &Path| std::fs::metadata(dir).ok().map(|m| m.dev());
         let roots = roots
             .iter()
-            .filter_map(|root| {
-                let mut devs = vec![dev_of(root.as_path())?];
-                let plan = table.walk_plan(root);
-                devs.extend(
-                    plan.enter
-                        .iter()
-                        .filter_map(|point| dev_of(point.as_path())),
-                );
-                Some(Scope {
-                    root: root.clone(),
-                    devs,
-                    skip: plan.skip.into_iter().collect(),
-                })
-            })
+            .filter_map(|r| Some((r.clone(), std::fs::metadata(r).ok()?.dev())))
             .collect();
         Self { roots }
     }
@@ -216,22 +185,21 @@ impl Boundary {
     /// system in tests) is entered.
     pub(crate) fn stops(&self, dir: &Path) -> bool {
         use std::os::unix::fs::MetadataExt as _;
-        let Some(scope) = self
+        let Some((root, root_dev)) = self
             .roots
             .iter()
-            .filter(|s| dir.starts_with(&s.root))
-            .max_by_key(|s| s.root.as_os_str().len())
+            .filter(|(r, _)| dir.starts_with(r))
+            .max_by_key(|(r, _)| r.as_os_str().len())
         else {
             return false;
         };
-        if dir == scope.root {
+        if dir == root {
             return false;
         }
-        crate::mounts::SYSTEM_FOLDERS
+        ["/proc", "/sys", "/dev", "/run"]
             .iter()
             .any(|system| dir == Path::new(system))
-            || (!scope.skip.is_empty() && scope.skip.contains(dir))
-            || std::fs::symlink_metadata(dir).is_ok_and(|m| !scope.devs.contains(&m.dev()))
+            || std::fs::symlink_metadata(dir).is_ok_and(|m| m.dev() != *root_dev)
     }
 }
 
@@ -424,18 +392,8 @@ impl<'a> Reuse<'a> {
                 };
                 copied += 1;
                 if node.flags() & (FLAG_DIR | FLAG_LINK | FLAG_PRUNED) == FLAG_DIR {
-                    let skipped = rules.skips_folder(
-                        &old.name(&node).to_lowercase(),
-                        || index.path_of(new),
-                        |marks| {
-                            self.children(was).iter().any(|&s| {
-                                let sibling = old.nodes[s as usize];
-                                sibling.flags() & FLAG_DIR == 0
-                                    && marks(&old.name(&sibling).to_lowercase())
-                            })
-                        },
-                    );
-                    if skipped {
+                    // The path is only needed with exclusions.
+                    if !rules.excluded.is_empty() && rules.excludes(&index.path_of(new)) {
                         index.nodes.owned()[new as usize].add_flags(FLAG_PRUNED);
                     } else {
                         queue.push_back((c, new));
@@ -699,8 +657,6 @@ impl Index {
              work_rx: flume::Receiver<Folder>,
              done_tx: flume::Sender<(usize, u32, Listing, usize)>| {
                 thread_init();
-                // Gives way while the disk is busy with something else (#1992).
-                let mut pace = super::pace::Pace::default();
                 while let Ok((id, path)) = work_rx.recv() {
                     let listed = if cancel.load(Ordering::Relaxed)
                         || full.load(Ordering::Relaxed)
@@ -708,13 +664,7 @@ impl Index {
                     {
                         Listing::Complete(Vec::new())
                     } else {
-                        let started = std::time::Instant::now();
-                        let listed = Listing::of(fs.read_dir(&path));
-                        let wait = pace.after(started.elapsed());
-                        if !wait.is_zero() && !cancel.load(Ordering::Relaxed) {
-                            std::thread::sleep(wait);
-                        }
-                        listed
+                        Listing::of(fs.read_dir(&path))
                     };
                     if done_tx.send((lane, id, listed, path_bytes(&path))).is_err() {
                         return;
@@ -914,7 +864,7 @@ impl Index {
     }
 
     /// An owned copy of the walk so far (see [`Self::publish_partial`]).
-    pub(super) fn snapshot(&self) -> Self {
+    fn snapshot(&self) -> Self {
         Self {
             roots: self.roots.clone(),
             nodes: Column::Owned(self.nodes.to_vec()),
@@ -934,9 +884,6 @@ impl Index {
             excluded_hash: self.excluded_hash,
             dedup: None,
             children: None,
-            since: super::gone::Since::default(),
-            extensions: Vec::new(),
-            base: self.base.clone(),
         }
     }
 
@@ -971,10 +918,9 @@ impl Index {
     /// Adds one folder's contents. Subfolders go through `descend` (true means it will be entered).
     /// Returns each entry's id; ones not entered (files, links, skipped folders, failures) get
     /// [`NO_PARENT`], except folders the rules skip that a walk would go into (build folders,
-    /// exclusions): their id with [`RULE_SKIPPED`], by [`BuildRules::skips_folder`].
-    /// `parent_path` is the folder's path if the caller has it; it is made from `parent` when a
-    /// rule needs it. `enters` says which folders are gone into at all: [`descends_into`] for a
-    /// walk, [`lists_into`] for a whole-volume listing.
+    /// exclusions): their id with [`RULE_SKIPPED`]. `parent_path` is only needed when there are
+    /// excluded folders. `enters` says which folders are gone into at all: [`descends_into`] for
+    /// a walk, [`lists_into`] for a whole-volume listing.
     fn add_entries(
         &mut self,
         parent: u32,
@@ -991,19 +937,11 @@ impl Index {
             Vec::new()
         };
         let mut out = Vec::with_capacity(entries.len());
-        // The folder's path, made the first time a rule needs it.
-        let mut here: Option<std::borrow::Cow<'_, Path>> =
-            parent_path.map(std::borrow::Cow::Borrowed);
         for entry in entries {
             let build_dir = entry.kind == EntryKind::Dir
-                && rules.skips_folder(
-                    &entry.sort_key,
-                    || {
-                        here.get_or_insert_with(|| std::borrow::Cow::Owned(self.path_of(parent)))
-                            .join(&*entry.name)
-                    },
-                    |marks| siblings.iter().any(|s| marks(s)),
-                );
+                && ((skip_build_dirs
+                    && is_build_dir(&entry.sort_key, &mut siblings.iter().copied()))
+                    || parent_path.is_some_and(|p| rules.excludes(&p.join(&*entry.name))));
             let mut flags = 0;
             if entry.is_dir_like() {
                 flags |= FLAG_DIR;
@@ -1094,9 +1032,16 @@ impl Index {
                 }
             } else {
                 let entries: Vec<Entry> = group.iter().map(Listed::to_entry).collect();
-                // The parent path is made by `add_entries` if a rule needs it.
-                let added =
-                    index.add_entries(parent, None, &entries, rules, lists_into, |_, _| true);
+                // The parent path is only needed with exclusions (computed once per folder).
+                let parent_path = (!rules.excluded.is_empty()).then(|| index.path_of(parent));
+                let added = index.add_entries(
+                    parent,
+                    parent_path.as_deref(),
+                    &entries,
+                    rules,
+                    lists_into,
+                    |_, _| true,
+                );
                 for (entry, &id) in entries.iter().zip(&added) {
                     if id != NO_PARENT && id & RULE_SKIPPED == 0 && entry.is_cloud_placeholder() {
                         childless.insert(id);

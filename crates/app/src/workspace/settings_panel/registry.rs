@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use gpui::{AnyElement, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{self, group_with, needs};
+use super::rows::{group_with, needs};
 use super::{
     Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
     search, search_page, shortcuts, sorting, startup, tabs_sidebar,
@@ -537,6 +537,15 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(autostart)),
     Row::new(
+        (P::General, G::Startup, 15),
+        "autostart-task",
+        "settings.autostart_task",
+        startup::autostart_task,
+    )
+    .words(&["scheduled task", "task scheduler", "faster"])
+    .windows()
+    .holds(on_off!(autostart_task)),
+    Row::new(
         (P::General, G::Startup, 20),
         "tray-icon",
         "settings.tray",
@@ -894,14 +903,11 @@ pub(super) static ROWS: &[Row] = &[
         "settings.columns",
         sorting::columns,
     )
-    // The columns shown and their order, which the row's labels set too (#2229).
     .holds(Holds::Value(Value {
         differs: |s, d| {
             crate::prefs::Col::MOVABLE
                 .iter()
                 .any(|c| c.enabled_in(s) != c.enabled_in(d))
-                || crate::prefs::parse_order(&s.column_order)
-                    != crate::prefs::parse_order(&d.column_order)
         },
         copy: |to, from| {
             for col in crate::prefs::Col::MOVABLE {
@@ -910,11 +916,10 @@ pub(super) static ROWS: &[Row] = &[
                     *shown = on;
                 }
             }
-            to.column_order.clone_from(&from.column_order);
         },
         words: |s| {
             Cow::Owned(
-                crate::prefs::parse_order(&s.column_order)
+                crate::prefs::Col::MOVABLE
                     .iter()
                     .filter(|c| c.enabled_in(s))
                     .map(|c| c.label().into_owned())
@@ -1237,7 +1242,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.search_scope",
         search_page::drives,
     )
-    .words(&["exclude", "drives", "default", "temp", "cache", "winsxs"])
+    .words(&["exclude", "drives"])
     .holds(Holds::UserData),
     Row::new(
         (P::Search, G::Network, 10),
@@ -1570,9 +1575,7 @@ fn draw_row(
         .map(|_| reset::Mark::new(row, row.modified(p.s), p.panel, cx));
     search::keywords(row.keywords);
     reset::begin(mark.clone());
-    rows::begin_texts(row.key);
     let drawn = (row.draw)(p, cx);
-    rows::end_texts();
     reset::end();
     search::keywords(&[]);
     Some(match mark {

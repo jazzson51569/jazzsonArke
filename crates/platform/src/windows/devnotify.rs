@@ -13,15 +13,12 @@
 //! (`crates/app/src/drive_check.rs`, #1782).
 //!
 //! The same window is registered for the shell's folder rename notices (`SHCNE_RENAMEFOLDER`), so
-//! a tab can follow its folder, or one above it, to the new name (#690). Nothing is
-//! delivered for ordinary file changes, and nothing is polled.
+//! a tab can follow its folder, or one above it, to the new name (#690). Only renames are asked
+//! for: nothing is delivered for ordinary file changes, and nothing is polled.
 //!
 //! The shell's media notice (`SHCNE_MEDIAINSERTED`) comes the same way: a BitLocker stick that is
 //! plugged in arrives locked, and unlocking it (by itself, with auto-unlock on) sends no device
 //! message at all, only this one (#1450).
-//!
-//! So do the notices that icons or file types changed (`SHCNE_ASSOCCHANGED`, `SHCNE_UPDATEIMAGE`):
-//! a program that gives a folder an icon sends one, and nothing else need tell (#2364).
 //!
 //! The same window hears when a phone or other portable device is plugged in or pulled out
 //! (`GUID_DEVINTERFACE_WPD`), so This PC lists it (#292).
@@ -45,9 +42,9 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHCNE_ASSOCCHANGED, SHCNE_MEDIAINSERTED, SHCNE_RENAMEFOLDER, SHCNE_UPDATEIMAGE,
-    SHCNRF_NewDelivery, SHCNRF_ShellLevel, SHChangeNotification_Lock, SHChangeNotification_Unlock,
-    SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListW,
+    SHCNE_MEDIAINSERTED, SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
+    SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyEntry,
+    SHChangeNotifyRegister, SHGetPathFromIDListW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_CUSTOMEVENT, DBT_DEVICEARRIVAL, DBT_DEVICEQUERYREMOVE,
@@ -412,18 +409,7 @@ fn on_device_change(wparam: WPARAM, lparam: LPARAM) {
             };
             if let (Some(event), Some(letter)) = (event, watcher.letter_of(notice.dbch_hdevnotify))
             {
-                let was_gone = watcher
-                    .volumes
-                    .get(&letter)
-                    .is_some_and(|volume| volume.state == VolState::Gone);
                 watcher.apply(letter, event);
-                // The device told our handle it is gone, which a drive a program provides (a virtual
-                // disc drive) may do without the broadcast about its letter, and its letter goes a
-                // moment later: the drives are looked at then, as after a dismount, and a repeat of
-                // what was told already is no new change (#2111).
-                if event == DevEvent::Removed && !was_gone {
-                    let _ = watcher.events.send(DriveEvent::Dismounted);
-                }
             }
         }
     });
@@ -464,7 +450,7 @@ fn on_media_inserted(drive: &Path) {
     });
 }
 
-/// The shell's notices this window is registered for, with new delivery: `wparam` is the notice's
+/// `SHCNE_RENAMEFOLDER` and `SHCNE_MEDIAINSERTED` with new delivery: `wparam` is the notice's
 /// handle, `lparam` the id of the process that sent it.
 fn on_shell_notice(wparam: WPARAM, lparam: LPARAM) {
     let mut pidls: *mut *mut ITEMIDLIST = std::ptr::null_mut();
@@ -482,18 +468,7 @@ fn on_shell_notice(wparam: WPARAM, lparam: LPARAM) {
     if lock.is_invalid() {
         return;
     }
-    // An association notice is also marked as an interrupt (`SHCNE_INTERRUPT`) when one caused it.
-    let icons = SHCNE_ASSOCCHANGED.0 | SHCNE_UPDATEIMAGE.0;
-    if event.cast_unsigned() & icons != 0 {
-        // It names no item (or only a place in Windows' own icon list).
-        WATCHER.with(|cell| {
-            if let Ok(watcher) = cell.try_borrow()
-                && let Some(watcher) = watcher.as_ref()
-            {
-                let _ = watcher.events.send(DriveEvent::Icons);
-            }
-        });
-    } else if !pidls.is_null() && event.cast_unsigned() == SHCNE_MEDIAINSERTED.0 {
+    if !pidls.is_null() && event.cast_unsigned() == SHCNE_MEDIAINSERTED.0 {
         // SAFETY: every notice carries two lists, valid while it is locked; for this one the
         // first is the drive.
         if let Some(drive) = path_of(unsafe { *pidls }) {
@@ -635,7 +610,7 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         log::info!("portable devices: no plug-in notices: {err}");
     }
     WATCHER.set(Some(watcher));
-    // Folder renames, media and icons anywhere (a null list is the desktop, so everything under it).
+    // Folder renames and media anywhere (a null list is the desktop, so everything under it).
     let everywhere = SHChangeNotifyEntry {
         pidl: std::ptr::null_mut(),
         fRecursive: true.into(),
@@ -646,18 +621,14 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         SHChangeNotifyRegister(
             hwnd,
             SHCNRF_ShellLevel | SHCNRF_NewDelivery,
-            (SHCNE_RENAMEFOLDER.0
-                | SHCNE_MEDIAINSERTED.0
-                | SHCNE_ASSOCCHANGED.0
-                | SHCNE_UPDATEIMAGE.0)
-                .cast_signed(),
+            (SHCNE_RENAMEFOLDER.0 | SHCNE_MEDIAINSERTED.0).cast_signed(),
             WM_SHELL_NOTICE,
             1,
             &raw const everywhere,
         )
     };
     if id == 0 {
-        log::info!("folder renames, media and icons: no shell notices");
+        log::info!("folder renames and media: no shell notices");
     }
     let mut msg = MSG::default();
     // SAFETY: standard message loop for this thread's window.

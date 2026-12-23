@@ -104,23 +104,6 @@ pub fn home() -> PathBuf {
     std::env::var_os(var).map_or_else(|| PathBuf::from(root), PathBuf::from)
 }
 
-/// This program's exe, for starting it again or naming it to the system: where it is now, when it
-/// was renamed or moved on its drive while it runs (Windows, `windows/own_exe.rs`), else the path
-/// it was started from. Elsewhere the system follows the move itself.
-///
-/// # Errors
-/// As `std::env::current_exe`.
-pub fn own_exe() -> std::io::Result<PathBuf> {
-    #[cfg(windows)]
-    {
-        crate::windows::own_exe::path()
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::current_exe()
-    }
-}
-
 /// The folder next to `arke.exe` that holds everything in portable mode.
 pub const PORTABLE_DATA_DIR: &str = "data";
 
@@ -160,21 +143,6 @@ pub(crate) fn roaming_dir() -> Option<PathBuf> {
 /// Arke's local folder, or the portable `data` folder.
 pub fn local_dir() -> Option<PathBuf> {
     local_dir_in(portable_dir())
-}
-
-/// Every folder Arke keeps its own files in (roaming, local, cache; one `data` folder when
-/// portable), each once: what Arke writes there while it runs is left out of the search index.
-pub fn own_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for dir in [roaming_dir(), local_dir(), cache_dir()]
-        .into_iter()
-        .flatten()
-    {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    dirs
 }
 
 /// Arke's cache folder, or the portable `data` folder.

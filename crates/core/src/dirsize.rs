@@ -45,39 +45,10 @@ pub struct SubSize {
 
 type SubDir = (PathBuf, Option<SystemTime>);
 
-/// How a folder size walk goes ([`dir_size_tree_with`]).
-pub struct SizeWalk<'a> {
-    /// Stops the walk at the next folder.
-    pub cancel: &'a AtomicBool,
-    /// Held around each folder's listing: the turn a spinning disk's readers take, so a walk and
-    /// the thumbnails of the same disk read one at a time. Handed on fairly after each folder, so
-    /// a read that waits goes next instead of after the whole walk.
-    pub turn: Option<&'a parking_lot::Mutex<()>>,
-    /// A subfolder's total that needs no walk (known, and nothing in it changed since), given its
-    /// path and its modified time as its folder lists it: only the folders that changed are
-    /// walked again.
-    pub known: &'a dyn Fn(&Path, Option<SystemTime>) -> Option<DirSize>,
-}
-
-/// Knows no folder's total: everything is walked.
-fn none_known(_: &Path, _: Option<SystemTime>) -> Option<DirSize> {
-    None
-}
-
 /// Adds one directory's files to `total` and returns its subfolders. `None` if unreadable.
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "the disk's turn is held for the whole listing, then handed on fairly"
-)]
-fn scan(
-    fs: &dyn Fs,
-    dir: &Path,
-    turn: Option<&parking_lot::Mutex<()>>,
-    total: &mut DirSize,
-) -> Option<Vec<SubDir>> {
+fn scan(fs: &dyn Fs, dir: &Path, total: &mut DirSize) -> Option<Vec<SubDir>> {
     let mut dirs = Vec::new();
-    let held = turn.map(parking_lot::Mutex::lock);
-    let listed = fs.scan_sizes(dir, &mut |item| match item {
+    fs.scan_sizes(dir, &mut |item| match item {
         SizeItem::File(bytes) => {
             total.bytes += bytes;
             total.files += 1;
@@ -86,43 +57,23 @@ fn scan(
         SizeItem::Unreadable => total.partial = true,
         // Links are skipped; the target is counted wherever it lives.
         SizeItem::Link | SizeItem::Skip => {}
-    });
-    if let Some(held) = held {
-        parking_lot::MutexGuard::unlock_fair(held);
-    }
-    listed.ok()?;
+    })
+    .ok()?;
     Some(dirs)
 }
 
 /// Total size of all files under `path`. `None` if cancelled or `path` itself is unreadable.
 pub fn dir_size(fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<DirSize> {
-    let walk = SizeWalk {
-        cancel,
-        turn: None,
-        known: &none_known,
-    };
-    dir_size_with(fs, path, &walk)
-}
-
-/// [`dir_size`], going as `walk` says.
-fn dir_size_with(fs: &dyn Fs, path: &Path, walk: &SizeWalk<'_>) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size", path);
     let mut total = DirSize::default();
     let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
     let mut first = true;
     while let Some(dir) = stack.pop() {
-        if walk.cancel.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        match scan(fs, &dir, walk.turn, &mut total) {
-            Some(dirs) => {
-                for (sub, modified) in dirs {
-                    match (walk.known)(&sub, modified) {
-                        Some(size) => total += size,
-                        None => stack.push(sub),
-                    }
-                }
-            }
+        match scan(fs, &dir, &mut total) {
+            Some(dirs) => stack.extend(dirs.into_iter().map(|(path, _)| path)),
             None if first => return None,
             None => total.partial = true,
         }
@@ -141,38 +92,17 @@ pub fn dir_size_tree(
     cancel: &AtomicBool,
     found: &mut dyn FnMut(SubSize),
 ) -> Option<DirSize> {
-    let walk = SizeWalk {
-        cancel,
-        turn: None,
-        known: &none_known,
-    };
-    dir_size_tree_with(fs, path, depth, &walk, found)
-}
-
-/// [`dir_size_tree`], going as `walk` says. A subfolder whose total `walk` knows is added as it
-/// is, without walking it or reporting it again.
-pub fn dir_size_tree_with(
-    fs: &dyn Fs,
-    path: &Path,
-    depth: usize,
-    walk: &SizeWalk<'_>,
-    found: &mut dyn FnMut(SubSize),
-) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size_tree", path);
     if depth == 0 {
-        return dir_size_with(fs, path, walk);
+        return dir_size(fs, path, cancel);
     }
-    if walk.cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed) {
         return None;
     }
     let mut total = DirSize::default();
-    let dirs = scan(fs, path, walk.turn, &mut total)?;
+    let dirs = scan(fs, path, &mut total)?;
     for (dir, modified) in dirs {
-        if let Some(size) = (walk.known)(&dir, modified) {
-            total += size;
-            continue;
-        }
-        match dir_size_tree_with(fs, &dir, depth - 1, walk, found) {
+        match dir_size_tree(fs, &dir, depth - 1, cancel, found) {
             Some(size) => {
                 total += size;
                 found(SubSize {
@@ -181,7 +111,7 @@ pub fn dir_size_tree_with(
                     size,
                 });
             }
-            None if walk.cancel.load(Ordering::Relaxed) => return None,
+            None if cancel.load(Ordering::Relaxed) => return None,
             None => total.partial = true,
         }
     }
@@ -354,42 +284,19 @@ impl Space {
 /// `FILE_ATTRIBUTE_SPARSE_FILE` and `FILE_ATTRIBUTE_COMPRESSED`: files whose size on disk is not
 /// their size rounded up to clusters.
 const ATTR_SPARSE_OR_COMPRESSED: u32 = 0x200 | 0x800;
-/// `FILE_ATTRIBUTE_REPARSE_POINT`: a file compressed by Windows itself (`compact /exe`, "Compress
-/// this drive's OS files") is a reparse point whose data lives in a hidden compressed stream, with
-/// no compressed attribute.
-const ATTR_REPARSE_POINT: u32 = 0x400;
-/// `FILE_ATTRIBUTE_PINNED` and `FILE_ATTRIBUTE_UNPINNED`: set on files of a cloud sync folder,
-/// which are reparse points that are not compressed.
-const ATTR_CLOUD_PIN: u32 = 0x8_0000 | 0x10_0000;
-
-/// Whether the space this file takes may be less than its size rounded up to clusters, so it must
-/// be asked from the file system (what Windows' Properties shows). Never a cloud placeholder:
-/// asking could be a download, and it takes nothing anyway.
-fn takes_less_than_its_size(entry: &Entry) -> bool {
-    !entry.is_cloud_placeholder()
-        && (entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0
-            || entry.attributes & (ATTR_REPARSE_POINT | ATTR_CLOUD_PIN) == ATTR_REPARSE_POINT)
-}
-
-/// The space `path` takes as Windows' Properties shows it: what the file system stores (the
-/// compressed or allocated size), taken in whole clusters. `None` when it can't be read.
-fn stored_on_disk(path: &Path, cluster: u64) -> Option<u64> {
-    real_on_disk(path).map(|stored| round_to_clusters(stored, cluster))
-}
 
 /// Counts one listed file into `total`.
 pub fn count_file(total: &mut Usage, entry: &Entry, cluster: u64) {
     count_with(total, entry, file_on_disk(entry, cluster));
 }
 
-/// [`count_file`] for a file listed in `dir`. Sparse, NTFS-compressed and Windows-compressed
-/// files take less than their size rounded up to clusters, so their real allocation is asked from
-/// the file system (one call each, and only those few files); every other file keeps the cluster
-/// estimate.
+/// [`count_file`] for a file listed in `dir`. Sparse and NTFS-compressed files take less than
+/// their size rounded up to clusters, so their real allocation is asked from the file system (one
+/// call each, and only those few files); every other file keeps the cluster estimate.
 pub fn count_file_in(total: &mut Usage, entry: &Entry, dir: &Path, cluster: u64) {
     let mut on_disk = file_on_disk(entry, cluster);
-    if takes_less_than_its_size(entry) {
-        on_disk = stored_on_disk(&dir.join(&*entry.name), cluster).unwrap_or(on_disk);
+    if entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0 && !entry.is_cloud_placeholder() {
+        on_disk = real_on_disk(&dir.join(&*entry.name)).unwrap_or(on_disk);
     }
     count_with(total, entry, on_disk);
 }
@@ -842,9 +749,6 @@ pub fn usage_from_listing(
     let mut target_ix = LISTED_ROOT;
     // Folders below `dir` the listing doesn't go into: (listing index, slot).
     let mut unlisted: Vec<(u32, u32)> = Vec::new();
-    // Files whose space on disk is asked from the file system: (parent index, name, estimate
-    // counted).
-    let mut stored: Vec<(u32, String, u64)> = Vec::new();
     let mut sink = |batch: Vec<crate::journal::Listed>| -> bool {
         for item in batch {
             let ix = u32::try_from(level.len()).unwrap_or(OUT);
@@ -915,16 +819,7 @@ pub fn usage_from_listing(
                     }
                     dirs.insert(ix, (item.parent, item.name));
                 } else {
-                    let entry = item.to_entry();
-                    count_file(&mut space.usage, &entry, cluster);
-                    // The listing has no allocated size: those few files are asked after it.
-                    if takes_less_than_its_size(&entry) {
-                        stored.push((
-                            item.parent,
-                            item.name.clone(),
-                            file_on_disk(&entry, cluster),
-                        ));
-                    }
+                    count_file(&mut space.usage, &item.to_entry(), cluster);
                     if parent_slot != TARGET
                         && let Some(child) = space.children.get_mut(parent_slot as usize)
                     {
@@ -952,15 +847,6 @@ pub fn usage_from_listing(
             std::io::ErrorKind::Unsupported,
             ReadToEnd("the file table listing doesn't go into it"),
         ));
-    }
-    for (parent, name, estimate) in stored {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(std::io::ErrorKind::Interrupted.into());
-        }
-        let path = listed_path(dir, target_ix, &dirs, parent).join(name);
-        if let Some(real) = stored_on_disk(&path, cluster) {
-            space.usage.on_disk = space.usage.on_disk.saturating_sub(estimate) + real;
-        }
     }
     let paths = unlisted
         .into_iter()
@@ -1485,23 +1371,6 @@ mod tests {
         assert_eq!(usage.bytes, 5010);
     }
 
-    /// #1995: which files are asked for their stored size. Windows-compressed files (reparse
-    /// points) count with the NTFS-compressed and sparse ones; cloud placeholders and the
-    /// reparse points of a sync folder don't.
-    #[test]
-    fn only_files_that_may_take_less_than_their_size_are_asked() {
-        let with = |attributes| {
-            takes_less_than_its_size(&Entry::new("f", EntryKind::File, 10, None, attributes))
-        };
-        assert!(!with(0));
-        assert!(with(0x800), "NTFS compressed");
-        assert!(with(0x200), "sparse");
-        assert!(with(0x400), "compressed by Windows");
-        assert!(!with(0x400 | 0x40_0000), "cloud placeholder");
-        assert!(!with(0x400 | 0x8_0000), "pinned file of a sync folder");
-        assert!(!with(0x400 | 0x10_0000), "unpinned file of a sync folder");
-    }
-
     fn file(name: &str, size: u64) -> Entry {
         Entry::new(name, EntryKind::File, size, None, 0)
     }
@@ -1573,95 +1442,6 @@ mod tests {
             dir_size_tree(&*fs, Path::new(r"C:\s"), 2, &cancel, &mut |_| {}),
             None
         );
-    }
-
-    /// A walk adds the totals it is told are still known without walking those folders, at
-    /// every level, and doesn't report them again: only what changed is read.
-    #[test]
-    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-    fn known_subfolders_are_not_walked_again() {
-        let fs = FakeFs::new();
-        fs.insert_dir(r"C:\s", vec![dir("a"), dir("same"), file("top", 1)]);
-        fs.insert_dir(r"C:\s\a", vec![dir("b"), dir("deep"), file("x", 10)]);
-        fs.insert_dir(r"C:\s\a\b", vec![file("y", 100)]);
-        fs.insert_dir(r"C:\s\a\deep", vec![dir("kept")]);
-        fs.insert_dir(r"C:\s\a\deep\kept", vec![file("k", 7)]);
-        fs.insert_dir(r"C:\s\same", vec![file("z", 1000)]);
-        let cancel = AtomicBool::new(false);
-        let kept = DirSize {
-            bytes: 5000,
-            files: 3,
-            partial: false,
-        };
-        // Known: `same` (one level down) and `kept` (below the levels reported).
-        let known = |path: &Path, _: Option<SystemTime>| match path.to_str() {
-            Some(r"C:\s\same" | r"C:\s\a\deep\kept") => Some(kept),
-            _ => None,
-        };
-        let walk = SizeWalk {
-            cancel: &cancel,
-            turn: None,
-            known: &known,
-        };
-        let reads = fs.read_dir_calls();
-        let mut found = Vec::new();
-        let total = dir_size_tree_with(&*fs, Path::new(r"C:\s"), 1, &walk, &mut |s| {
-            found.push(s.path);
-        })
-        .unwrap();
-        assert_eq!(total.bytes, 1 + 10 + 100 + 5000 + 5000);
-        assert_eq!(total.files, 1 + 1 + 1 + 3 + 3);
-        assert_eq!(found, [PathBuf::from(r"C:\s\a")], "only what was walked");
-        // C:\s, a, b and deep: neither `same` nor `kept` was read.
-        assert_eq!(fs.read_dir_calls() - reads, 4);
-    }
-
-    /// A walk holds the disk's turn while it lists a folder and lets it go between folders, so a
-    /// thumbnail read of the same disk that waits gets in between instead of after the walk.
-    #[test]
-    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-    fn a_walk_takes_the_disks_turn_one_folder_at_a_time() {
-        let fs = FakeFs::new();
-        fs.insert_dir(r"C:\s", vec![dir("a"), dir("b")]);
-        fs.insert_dir(r"C:\s\a", vec![dir("c"), file("x", 1)]);
-        fs.insert_dir(r"C:\s\a\c", vec![file("y", 1)]);
-        fs.insert_dir(r"C:\s\b", vec![file("z", 1)]);
-        let turn = parking_lot::Mutex::new(());
-        let cancel = AtomicBool::new(false);
-        let between = std::cell::Cell::new(0);
-        // Asked about each subfolder after its folder was listed: the turn is free then.
-        let known = |_: &Path, _: Option<SystemTime>| {
-            assert!(!turn.is_locked(), "held between folders");
-            between.set(between.get() + 1);
-            None
-        };
-        let walk = SizeWalk {
-            cancel: &cancel,
-            turn: Some(&turn),
-            known: &known,
-        };
-        let total = dir_size_tree_with(&*fs, Path::new(r"C:\s"), 1, &walk, &mut |_| {}).unwrap();
-        assert_eq!(total.bytes, 3);
-        assert_eq!(between.get(), 3, "a, b and c");
-        assert!(!turn.is_locked());
-        // Another reader holds the turn: the walk can't read beside it, only after.
-        let held = turn.lock();
-        let reads = fs.read_dir_calls();
-        let walked = std::thread::scope(|scope| {
-            let walker = scope.spawn(|| {
-                let walk = SizeWalk {
-                    cancel: &cancel,
-                    turn: Some(&turn),
-                    known: &none_known,
-                };
-                dir_size_with(&*fs, Path::new(r"C:\s\b"), &walk)
-            });
-            assert_eq!(fs.read_dir_calls(), reads, "nothing read in another's turn");
-            drop(held);
-            walker.join().unwrap()
-        });
-        assert_eq!(walked.map(|s| s.bytes), Some(1));
-        assert_eq!(fs.read_dir_calls(), reads + 1);
     }
 
     /// The real file system's own directory read counts the same as listing entries, and reports

@@ -10,8 +10,8 @@ use rust_i18n::t;
 use super::tooltips::note_menu_open;
 use super::{
     CompareFolders, DuplicateTab, GoHome, OpenPalette, OpenSetupGuide, OpenTerminal,
-    OpenWorkspaces, SelectDifferences, ToggleSyncBrowsing, Workspace, drag_area, sidebar,
-    strip_drag_area, tabmove, tabstrip, update_page,
+    OpenWorkspaces, SelectDifferences, SplitHorizontal, SplitVertical, ToggleSyncBrowsing,
+    Workspace, drag_area, panes, sidebar, strip_drag_area, tabmove, tabstrip, update_page,
 };
 use crate::a11y::A11yExt as _;
 use crate::theme::{self, UiFont as _};
@@ -28,6 +28,7 @@ impl Render for Workspace {
         // Only the first frame times the start.
         let start_clock = std::mem::take(&mut self.start_clock);
         self.last_viewport_width = window.viewport_size().width;
+        self.last_viewport_height = window.viewport_size().height;
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();
@@ -115,12 +116,15 @@ impl Render for Workspace {
             .child(self.touch_hold.watch())
             // Under everything else.
             .children(super::grain::frame_layer())
+            // The cursor of a divider under the pointer is its own; these keep it while one is
+            // dragged, wherever the pointer goes.
             .when(
-                self.dividers.panes || self.dividers.sidebar,
+                self.dividers.sidebar || self.drag_dir() == Some(panes::PaneDir::Columns),
                 gpui::Styled::cursor_col_resize,
             )
             .when(
-                self.sidebar.read(cx).places_divider.is_some(),
+                self.drag_dir() == Some(panes::PaneDir::Rows)
+                    || self.sidebar.read(cx).places_divider.is_some(),
                 gpui::Styled::cursor_row_resize,
             )
             .on_action(cx.listener(Self::new_tab))
@@ -134,7 +138,6 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::edit_layout))
-            .on_action(cx.listener(Self::read_status_line))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_next_stop))
@@ -158,12 +161,34 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SelectDifferences, _, cx| {
                 this.select_differences(this.active, cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &SplitVertical, window, cx| {
+                    this.split_active(panes::PaneDir::Columns, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &SplitHorizontal, window, cx| {
+                    this.split_active(panes::PaneDir::Rows, window, cx);
+                }),
+            )
             .on_action(cx.listener(|this, _: &OpenWorkspaces, window, cx| {
                 this.open_workspaces(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSetupGuide, window, cx| {
                 this.open_welcome(false, None, window, cx);
             }))
+            // The launcher from the palette (its key works in every program, `launcher_hotkeys.rs`).
+            .on_action(cx.listener(|_, _: &crate::launcher_window::OpenLauncher, _, cx| {
+                crate::launcher_window::toggle(cx);
+            }))
+            .on_action(cx.listener(|_, _: &crate::launcher_window::ImportAlmRun, _, cx| {
+                crate::launcher_window::pick_and_import(cx);
+            }))
+            .on_action(
+                cx.listener(|_, _: &crate::launcher_manager::OpenLauncherManager, _, cx| {
+                    crate::launcher_manager::open(cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
@@ -267,10 +292,11 @@ impl Render for Workspace {
                     });
                 }),
             )
-            // Pressing or releasing Ctrl/Shift/Alt during a drag updates the drop action shown on
-            // the drag card at once (#1474).
+            // Pressing or releasing Ctrl/Shift/Alt during a drag updates the drop action shown on the drag card.
             .on_modifiers_changed(|_, window, cx| {
-                crate::explorer::keys_changed_mid_drag(window, cx);
+                if cx.has_active_drag() {
+                    window.refresh();
+                }
             })
             .child(body)
             .child(Self::watch_pointer_exit(cx))
@@ -362,8 +388,6 @@ impl Render for Workspace {
             .children(crate::frame_probe::marker())
             // Over everything else: the edges that resize the window where the system doesn't.
             .children(crate::chrome::resize_frame(window))
-            // What "Read status line" says (`status_read.rs`).
-            .children(self.status_said.element())
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
     }

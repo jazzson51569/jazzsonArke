@@ -129,6 +129,20 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::OpenPalette
     ),
     command!("new_tab", WORKSPACE, [], crate::workspace::NewTab),
+    // docs/launcher.md L-7: imports an ALMRun configuration through a file dialog; no key.
+    command!(
+        "import_almrun",
+        WORKSPACE,
+        [],
+        crate::launcher_window::ImportAlmRun
+    ),
+    // docs/launcher.md L-2: the window holding every command; no key by default.
+    command!(
+        "manage_launcher",
+        WORKSPACE,
+        [],
+        crate::launcher_manager::OpenLauncherManager
+    ),
     command!(
         "duplicate_tab",
         WORKSPACE,
@@ -140,6 +154,20 @@ pub(crate) static COMMANDS: &[Command] = &[
         WORKSPACE,
         [],
         crate::workspace::OpenTerminal
+    ),
+    // Splitting the active pane in two: left and right, or one above the other. No keys by
+    // default: the pane bar's buttons do it (docs/keyboard.md).
+    command!(
+        "split_vertical",
+        WORKSPACE,
+        [],
+        crate::workspace::SplitVertical
+    ),
+    command!(
+        "split_horizontal",
+        WORKSPACE,
+        [],
+        crate::workspace::SplitHorizontal
     ),
     command!(
         "new_window",
@@ -220,15 +248,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::OpenSetupGuide
     ),
     command!("edit_layout", WORKSPACE, [], crate::layout::EditLayout),
-    // No key by default (#2206): there is no convention for screen reader commands, and Arke's
-    // defaults stay off the keys screen readers use; it is in the palette and can be given one in
-    // Settings.
-    command!(
-        "read_status_line",
-        WORKSPACE,
-        [],
-        crate::workspace::ReadStatusLine
-    ),
     command!(
         "go_up",
         EXPLORER_PAGES,
@@ -289,6 +308,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         global: true,
         make: || Box::new(crate::explorer::FocusComputerSearch),
     },
+    // From any program: opens the launcher (docs/launcher.md, L-1). Its default key, Alt+R, is
+    // registered with the system (`launcher_hotkeys.rs`) rather than bound in the key map; from
+    // the palette it opens the window too.
+    Command {
+        id: crate::launcher_hotkeys::COMMAND_ID,
+        name: "cmd.launcher",
+        contexts: &[],
+        keys: &["alt-r"],
+        also: &[],
+        changes_files: false,
+        global: true,
+        make: || Box::new(crate::launcher_window::OpenLauncher),
+    },
     command!(
         "refresh",
         EXPLORER,
@@ -345,6 +377,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         EXPLORER,
         ["ctrl-shift-a"],
         crate::explorer::AddToShelf
+    ),
+    // docs/launcher.md L-4: the selection becomes commands; no key by default.
+    command!(
+        "add_to_launcher",
+        EXPLORER,
+        [],
+        crate::explorer::AddToLauncher
     ),
     command!(
         "copy",
@@ -883,7 +922,8 @@ mod global_tests {
     fn the_global_command_has_no_key_and_needs_a_modifier() {
         let global = find("global_search").unwrap();
         assert!(global.global && global.keys.is_empty());
-        assert_eq!(COMMANDS.iter().filter(|c| c.global).count(), 1);
+        // The launcher's key is its default, registered with the system too (`launcher_hotkeys.rs`).
+        assert_eq!(COMMANDS.iter().filter(|c| c.global).count(), 2);
         // A function key is a fine shortcut in Arke, but not for every program.
         let refresh = find("refresh").unwrap();
         assert!(assignable_to(refresh, &key("f9")));

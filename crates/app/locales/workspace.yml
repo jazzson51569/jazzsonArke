@@ -2209,38 +2209,6 @@ cmd.edit_layout:
   it: Modifica layout
   pl: Edytuj układ
   uk: Редагувати макет
-cmd.read_status_line:
-  en: Read status line
-  zh-TW: 朗讀狀態列
-  zh-CN: 朗读状态栏
-  de: Statuszeile vorlesen
-  es: Leer la barra de estado
-  pt-BR: Ler a barra de status
-  ja: ステータスバーを読み上げ
-  ru: "Прочитать строку состояния"
-  fr: "Lire la barre d'état"
-  ko: "상태 표시줄 읽기"
-  th: "อ่านแถบสถานะ"
-  vi: Đọc thanh trạng thái
-  it: Leggi la barra di stato
-  pl: Odczytaj pasek stanu
-  uk: Прочитати рядок стану
-status.nothing_to_read:
-  en: Nothing to read here
-  zh-TW: 這裡沒有可朗讀的狀態
-  zh-CN: 这里没有可朗读的状态
-  de: Hier gibt es nichts vorzulesen
-  es: No hay nada que leer aquí
-  pt-BR: Não há nada para ler aqui
-  ja: ここには読み上げる内容がありません
-  ru: "Здесь нечего читать"
-  fr: "Rien à lire ici"
-  ko: "여기에는 읽을 내용이 없습니다"
-  th: "ไม่มีสิ่งที่ต้องอ่านที่นี่"
-  vi: Không có gì để đọc ở đây
-  it: Niente da leggere qui
-  pl: Nie ma tu nic do odczytania
-  uk: Тут нічого читати
 cmd.go_up:
   en: Up one level
   zh-TW: 上一層
@@ -2385,6 +2353,1062 @@ cmd.global_search:
   it: Porta Arke in primo piano e cerca in Questo PC
   pl: Przywołaj Arke i szukaj na tym komputerze
   uk: Показати Arke й шукати на цьому ПК
+cmd.launcher:
+  en: Show the launcher
+  zh-TW: 顯示啟動器
+  zh-CN: 显示启动器
+  ja: ランチャーを表示
+  de: Den Launcher anzeigen
+  es: Mostrar el lanzador
+  pt-BR: Mostrar o inicializador
+  ru: Показать лаунчер
+  fr: Afficher le lanceur
+  ko: 실행기 표시
+  th: แสดงตัวเรียกใช้งาน
+  vi: Hiện trình khởi chạy
+  it: Mostra l'avvio applicazioni
+  pl: Pokaż program uruchamiający
+  uk: Показати лаунчер
+cmd.import_almrun:
+  en: Import an ALMRun configuration
+  zh-TW: 匯入 ALMRun 設定
+  zh-CN: 导入 ALMRun 配置
+  ja: ALMRun の設定を読み込む
+  de: Eine ALMRun-Konfiguration importieren
+  es: Importar una configuración de ALMRun
+  pt-BR: Importar uma configuração do ALMRun
+  ru: Импортировать настройки ALMRun
+  fr: Importer une configuration ALMRun
+  ko: ALMRun 설정 가져오기
+  th: นำเข้าการตั้งค่า ALMRun
+  vi: Nhập cấu hình ALMRun
+  it: Importa una configurazione di ALMRun
+  pl: Importuj konfigurację ALMRun
+  uk: Імпортувати налаштування ALMRun
+cmd.add_to_launcher:
+  en: Add to the launcher
+  zh-TW: 加入啟動器
+  zh-CN: 添加到启动器
+  ja: ランチャーに追加
+  de: Zum Launcher hinzufügen
+  es: Añadir al lanzador
+  pt-BR: Adicionar ao inicializador
+  ru: Добавить в лаунчер
+  fr: Ajouter au lanceur
+  ko: 실행기에 추가
+  th: เพิ่มไปยังตัวเรียกใช้งาน
+  vi: Thêm vào trình khởi chạy
+  it: Aggiungi all'avvio applicazioni
+  pl: Dodaj do programu uruchamiającego
+  uk: Додати до лаунчера
+launcher.placeholder:
+  en: Type a command
+  zh-TW: 輸入指令
+  zh-CN: 输入命令
+  ja: コマンドを入力
+  de: Befehl eingeben
+  es: Escribe un comando
+  pt-BR: Digite um comando
+  ru: Введите команду
+  fr: Saisissez une commande
+  ko: 명령 입력
+  th: พิมพ์คำสั่ง
+  vi: Nhập lệnh
+  it: Digita un comando
+  pl: Wpisz polecenie
+  uk: Введіть команду
+launcher.empty:
+  en: "No commands yet: Insert adds a program, or drop files on this window"
+  zh-TW: 尚無指令：按 Insert 加入程式，或把檔案拖到這個視窗
+  zh-CN: 还没有命令：按 Insert 添加程序，或把文件拖到这个窗口
+  ja: コマンドがありません。Insert でプログラムを追加するか、ファイルをこのウィンドウにドロップします
+  de: "Noch keine Befehle: Insert fügt ein Programm hinzu, oder Dateien hier ablegen"
+  es: "Aún no hay comandos: Insert añade un programa, o suelta archivos en esta ventana"
+  pt-BR: "Nenhum comando ainda: Insert adiciona um programa, ou solte arquivos nesta janela"
+  ru: "Команд пока нет: Insert добавит программу, или перетащите файлы в это окно"
+  fr: "Aucune commande : Insert ajoute un programme, ou déposez des fichiers sur cette fenêtre"
+  ko: 아직 명령이 없습니다. Insert로 프로그램을 추가하거나 파일을 이 창에 놓으세요
+  th: ยังไม่มีคำสั่ง ให้กด Insert เพื่อเพิ่มโปรแกรม หรือลากไฟล์มาวางในหน้าต่างนี้
+  vi: "Chưa có lệnh nào: nhấn Insert để thêm chương trình, hoặc thả tệp vào cửa sổ này"
+  it: "Nessun comando: Insert aggiunge un programma, oppure trascina qui i file"
+  pl: "Brak poleceń: Insert dodaje program albo przeciągnij pliki na to okno"
+  uk: "Команд ще немає: Insert додає програму, або перетягніть файли в це вікно"
+launcher.hint_drag:
+  en: Drag
+  zh-TW: 拖動
+  zh-CN: 拖动
+  ja: ドラッグ
+  de: Ziehen
+  es: Arrastrar
+  pt-BR: Arrastar
+  ru: Перетащить
+  fr: Glisser
+  ko: 끌기
+  th: ลาก
+  vi: Kéo
+  it: Trascina
+  pl: Przeciągnij
+  uk: Перетягнути
+launcher.always_show:
+  en: Always list commands
+  zh-TW: 始終顯示候選項
+  zh-CN: 始终显示候选项
+  ja: 候補を常に表示
+  de: Befehle immer auflisten
+  es: Mostrar siempre los comandos
+  pt-BR: Sempre listar os comandos
+  ru: Всегда показывать список
+  fr: Toujours lister les commandes
+  ko: 항상 명령 표시
+  th: แสดงรายการคำสั่งเสมอ
+  vi: Luôn hiện danh sách lệnh
+  it: Mostra sempre i comandi
+  pl: Zawsze pokazuj polecenia
+  uk: Завжди показувати список
+launcher.grab:
+  en: "Drag to move the window; double click puts it back in the middle"
+  zh-TW: "拖動可移動視窗；雙擊回到螢幕中央"
+  zh-CN: "拖动可移动窗口；双击回到屏幕中央"
+  ja: "ドラッグでウィンドウを移動、ダブルクリックで画面中央に戻します"
+  de: "Ziehen verschiebt das Fenster; ein Doppelklick setzt es in die Bildschirmmitte"
+  es: "Arrastra para mover la ventana; doble clic la devuelve al centro"
+  pt-BR: "Arraste para mover a janela; clique duplo a centraliza na tela"
+  ru: "Перетащите, чтобы переместить окно; двойной щелчок вернёт его в центр"
+  fr: "Glissez pour déplacer la fenêtre ; un double-clic la remet au centre"
+  ko: "끌어서 창을 이동하고, 두 번 클릭하면 화면 가운데로 돌아갑니다"
+  th: "ลากเพื่อย้ายหน้าต่าง ดับเบิลคลิกเพื่อกลับไปกลางจอ"
+  vi: "Kéo để di chuyển cửa sổ; nhấp đúp để đưa về giữa màn hình"
+  it: "Trascina per spostare la finestra; doppio clic la riporta al centro"
+  pl: "Przeciągnij, aby przesunąć okno; dwuklik przywraca je na środek ekranu"
+  uk: "Перетягніть, щоб перемістити вікно; подвійний клік поверне його в центр"
+launcher.failed:
+  en: Could not start it
+  zh-TW: 無法啟動
+  zh-CN: 无法启动
+  ja: 起動できませんでした
+  de: Konnte nicht gestartet werden
+  es: No se pudo iniciar
+  pt-BR: Não foi possível iniciar
+  ru: Не удалось запустить
+  fr: Impossible de le lancer
+  ko: 시작할 수 없습니다
+  th: เริ่มไม่สำเร็จ
+  vi: Không thể khởi chạy
+  it: Impossibile avviarlo
+  pl: Nie można uruchomić
+  uk: Не вдалося запустити
+launcher.added:
+  en: Added to the launcher
+  zh-TW: 已加入啟動器
+  zh-CN: 已添加到启动器
+  ja: ランチャーに追加しました
+  de: Zum Launcher hinzugefügt
+  es: Añadido al lanzador
+  pt-BR: Adicionado ao inicializador
+  ru: Добавлено в лаунчер
+  fr: Ajouté au lanceur
+  ko: 실행기에 추가했습니다
+  th: เพิ่มไปยังตัวเรียกใช้งานแล้ว
+  vi: Đã thêm vào trình khởi chạy
+  it: Aggiunto all'avvio applicazioni
+  pl: Dodano do programu uruchamiającego
+  uk: Додано до лаунчера
+launcher.removed:
+  en: Removed from the launcher
+  zh-TW: 已從啟動器移除
+  zh-CN: 已从启动器移除
+  ja: ランチャーから削除しました
+  de: Vom Launcher entfernt
+  es: Eliminado del lanzador
+  pt-BR: Removido do inicializador
+  ru: Удалено из лаунчера
+  fr: Retiré du lanceur
+  ko: 실행기에서 삭제했습니다
+  th: ลบออกจากตัวเรียกใช้งานแล้ว
+  vi: Đã xóa khỏi trình khởi chạy
+  it: Rimosso dall'avvio applicazioni
+  pl: Usunięto z programu uruchamiającego
+  uk: Видалено з лаунчера
+launcher.renamed:
+  en: Renamed
+  zh-TW: 已重新命名
+  zh-CN: 已重命名
+  ja: 名前を変更しました
+  de: Umbenannt
+  es: Renombrado
+  pt-BR: Renomeado
+  ru: Переименовано
+  fr: Renommé
+  ko: 이름을 바꿨습니다
+  th: เปลี่ยนชื่อแล้ว
+  vi: Đã đổi tên
+  it: Rinominato
+  pl: Zmieniono nazwę
+  uk: Перейменовано
+launcher.hotkey_press:
+  en: "Press the key for this command: Esc cancels, Delete removes"
+  zh-TW: 按下這條指令的快速鍵：Esc 取消，Delete 移除
+  zh-CN: 按下这条命令的快捷键：Esc 取消，Delete 移除
+  ja: このコマンドのキーを押してください。Esc で取り消し、Delete で解除します
+  de: "Die Taste für diesen Befehl drücken: Esc bricht ab, Delete entfernt sie"
+  es: "Pulsa la tecla de este comando: Esc cancela, Delete la quita"
+  pt-BR: "Pressione a tecla deste comando: Esc cancela, Delete remove"
+  ru: "Нажмите клавишу для этой команды: Esc отменяет, Delete убирает"
+  fr: "Appuyez sur la touche de cette commande : Échap annule, Suppr la retire"
+  ko: "이 명령의 단축키를 누르세요. Esc는 취소, Delete는 제거입니다"
+  th: "กดปุ่มสำหรับคำสั่งนี้: Esc ยกเลิก, Delete นำออก"
+  vi: "Nhấn phím cho lệnh này: Esc để hủy, Delete để bỏ"
+  it: "Premi il tasto per questo comando: Esc annulla, Delete lo toglie"
+  pl: "Naciśnij klawisz dla tego polecenia: Esc anuluje, Delete usuwa"
+  uk: "Натисніть клавішу для цієї команди: Esc скасовує, Delete прибирає"
+launcher.hotkey_set:
+  en: Hotkey set
+  zh-TW: 已設定快速鍵
+  zh-CN: 已设置快捷键
+  ja: キーを設定しました
+  de: Taste gesetzt
+  es: Atajo asignado
+  pt-BR: Atalho definido
+  ru: Клавиша назначена
+  fr: Raccourci défini
+  ko: 단축키를 설정했습니다
+  th: ตั้งปุ่มแล้ว
+  vi: Đã đặt phím tắt
+  it: Scorciatoia impostata
+  pl: Ustawiono skrót
+  uk: Клавішу призначено
+launcher.hotkey_taken:
+  en: Another command has that key
+  zh-TW: 這條快速鍵已屬於其他指令
+  zh-CN: 这个快捷键已属于其他命令
+  ja: そのキーは別のコマンドが使っています
+  de: Diese Taste gehört einem anderen Befehl
+  es: Otro comando tiene esa tecla
+  pt-BR: Outro comando usa essa tecla
+  ru: Эта клавиша занята другой командой
+  fr: Un autre raccourci utilise cette touche
+  ko: 다른 명령이 그 키를 사용합니다
+  th: ปุ่มนี้เป็นของคำสั่งอื่น
+  vi: Lệnh khác đã dùng phím này
+  it: Un altro comando usa quel tasto
+  pl: Ten klawisz należy do innego polecenia
+  uk: Ця клавіша належить іншій команді
+launcher.hotkey_cleared:
+  en: Hotkey removed
+  zh-TW: 已移除快速鍵
+  zh-CN: 已移除快捷键
+  ja: キーを解除しました
+  de: Taste entfernt
+  es: Atajo quitado
+  pt-BR: Atalho removido
+  ru: Клавиша снята
+  fr: Raccourci retiré
+  ko: 단축키를 제거했습니다
+  th: นำปุ่มออกแล้ว
+  vi: Đã bỏ phím tắt
+  it: Scorciatoia rimossa
+  pl: Usunięto skrót
+  uk: Клавішу прибрано
+launcher.hotkey_needs_modifier:
+  en: Use Control, Alt or Win with the key
+  zh-TW: 請搭配 Ctrl、Alt 或 Win 鍵
+  zh-CN: 请配合 Ctrl、Alt 或 Win 键
+  ja: Ctrl・Alt・Win のいずれかと組み合わせてください
+  de: Die Taste mit Strg, Alt oder Win drücken
+  es: Usa Ctrl, Alt o Win con la tecla
+  pt-BR: Use Ctrl, Alt ou Win junto com a tecla
+  ru: Нажмите клавишу вместе с Ctrl, Alt или Win
+  fr: Utilisez Ctrl, Alt ou Win avec la touche
+  ko: Ctrl, Alt, Win 중 하나와 함께 누르세요
+  th: ใช้ Ctrl, Alt หรือ Win ควบคู่กับปุ่ม
+  vi: Dùng Ctrl, Alt hoặc Win cùng phím
+  it: Usa Ctrl, Alt o Win con il tasto
+  pl: Użyj Ctrl, Alt lub Win z klawiszem
+  uk: Використайте Ctrl, Alt або Win разом із клавішею
+launcher.add_title:
+  en: Add to the launcher
+  zh-TW: 加入啟動器
+  zh-CN: 添加到启动器
+  ja: ランチャーに追加
+  de: Zum Launcher hinzufügen
+  es: Añadir al lanzador
+  pt-BR: Adicionar ao inicializador
+  ru: Добавить в лаунчер
+  fr: Ajouter au lanceur
+  ko: 실행기에 추가
+  th: เพิ่มไปยังตัวเรียกใช้งาน
+  vi: Thêm vào trình khởi chạy
+  it: Aggiungi all'avvio applicazioni
+  pl: Dodaj do programu uruchamiającego
+  uk: Додати до лаунчера
+launcher.programs:
+  en: Programs
+  zh-TW: 程式
+  zh-CN: 程序
+  ja: プログラム
+  de: Programme
+  es: Programas
+  pt-BR: Programas
+  ru: Программы
+  fr: Programmes
+  ko: 프로그램
+  th: โปรแกรม
+  vi: Chương trình
+  it: Programmi
+  pl: Programy
+  uk: Програми
+launcher.menu_add:
+  en: Add a command…
+  zh-TW: 新增指令…
+  zh-CN: 新增命令…
+  ja: コマンドを追加…
+  de: Befehl hinzufügen…
+  es: Añadir un comando…
+  pt-BR: Adicionar um comando…
+  ru: Добавить команду…
+  fr: Ajouter une commande…
+  ko: 명령 추가…
+  th: เพิ่มคำสั่ง…
+  vi: Thêm lệnh…
+  it: Aggiungi un comando…
+  pl: Dodaj polecenie…
+  uk: Додати команду…
+launcher.menu_rename:
+  en: Rename
+  zh-TW: 重新命名
+  zh-CN: 重命名
+  ja: 名前を変更
+  de: Umbenennen
+  es: Cambiar nombre
+  pt-BR: Renomear
+  ru: Переименовать
+  fr: Renommer
+  ko: 이름 바꾸기
+  th: เปลี่ยนชื่อ
+  vi: Đổi tên
+  it: Rinomina
+  pl: Zmień nazwę
+  uk: Перейменувати
+launcher.menu_edit:
+  en: Edit the command line…
+  zh-TW: 編輯命令列…
+  zh-CN: 编辑命令行…
+  ja: コマンドラインを編集…
+  de: Befehlszeile bearbeiten…
+  es: Editar la línea de comandos…
+  pt-BR: Editar a linha de comando…
+  ru: Изменить командную строку…
+  fr: Modifier la ligne de commande…
+  ko: 명령줄 편집…
+  th: แก้ไขบรรทัดคำสั่ง…
+  vi: Sửa dòng lệnh…
+  it: Modifica la riga di comando…
+  pl: Edytuj wiersz polecenia…
+  uk: Змінити командний рядок…
+launcher.menu_copy:
+  en: Copy
+  zh-TW: 複製
+  zh-CN: 复制
+  ja: 複製
+  de: Kopieren
+  es: Copiar
+  pt-BR: Copiar
+  ru: Копировать
+  fr: Copier
+  ko: 복사
+  th: ทำสำเนา
+  vi: Sao chép
+  it: Copia
+  pl: Kopiuj
+  uk: Копіювати
+launcher.menu_delete:
+  en: Delete
+  zh-TW: 刪除
+  zh-CN: 删除
+  ja: 削除
+  de: Löschen
+  es: Eliminar
+  pt-BR: Excluir
+  ru: Удалить
+  fr: Supprimer
+  ko: 삭제
+  th: ลบ
+  vi: Xóa
+  it: Elimina
+  pl: Usuń
+  uk: Видалити
+launcher.menu_reveal:
+  en: Show the target
+  zh-TW: 顯示目標
+  zh-CN: 定位目标
+  ja: 対象を表示
+  de: Ziel anzeigen
+  es: Mostrar el destino
+  pt-BR: Mostrar o destino
+  ru: Показать цель
+  fr: Afficher la cible
+  ko: 대상 표시
+  th: แสดงเป้าหมาย
+  vi: Hiện mục tiêu
+  it: Mostra la destinazione
+  pl: Pokaż cel
+  uk: Показати ціль
+launcher.menu_import:
+  en: Import an ALMRun configuration…
+  zh-TW: 匯入 ALMRun 設定…
+  zh-CN: 导入 ALMRun 配置…
+  ja: ALMRun の設定を読み込む…
+  de: ALMRun-Konfiguration importieren…
+  es: Importar una configuración de ALMRun…
+  pt-BR: Importar uma configuração do ALMRun…
+  ru: Импортировать настройки ALMRun…
+  fr: Importer une configuration ALMRun…
+  ko: ALMRun 설정 가져오기…
+  th: นำเข้าการตั้งค่า ALMRun…
+  vi: Nhập cấu hình ALMRun…
+  it: Importa una configurazione di ALMRun…
+  pl: Importuj konfigurację ALMRun…
+  uk: Імпортувати налаштування ALMRun…
+launcher.menu_run_single:
+  en: Run the only match at once
+  zh-TW: 僅剩一項時立即執行
+  zh-CN: 仅剩一项时立即运行
+  ja: 1 件だけになったらすぐ実行
+  de: Den einzigen Treffer sofort ausführen
+  es: Ejecutar la única coincidencia al instante
+  pt-BR: Executar a única correspondência na hora
+  ru: Запускать единственное совпадение сразу
+  fr: Exécuter l'unique résultat aussitôt
+  ko: 하나만 남으면 바로 실행
+  th: รันทันทีเมื่อเหลือรายการเดียว
+  vi: Chạy ngay khi chỉ còn một kết quả
+  it: Esegui subito l'unica corrispondenza
+  pl: Uruchamiaj jedyne dopasowanie od razu
+  uk: Запускати єдиний збіг одразу
+launcher.menu_results:
+  en: "Results: %{count}"
+  zh-TW: "結果筆數：%{count}"
+  zh-CN: "结果条数：%{count}"
+  ja: "表示件数：%{count}"
+  de: "Treffer: %{count}"
+  es: "Resultados: %{count}"
+  pt-BR: "Resultados: %{count}"
+  ru: "Результатов: %{count}"
+  fr: "Résultats : %{count}"
+  ko: "결과 개수: %{count}"
+  th: "จำนวนผลลัพธ์: %{count}"
+  vi: "Số kết quả: %{count}"
+  it: "Risultati: %{count}"
+  pl: "Wyników: %{count}"
+  uk: "Результатів: %{count}"
+launcher.import_title:
+  en: "Import ALMRun's configuration"
+  zh-TW: 匯入 ALMRun 設定
+  zh-CN: 导入 ALMRun 配置
+  ja: ALMRun の設定を読み込む
+  de: ALMRuns Konfiguration importieren
+  es: Importar la configuración de ALMRun
+  pt-BR: Importar a configuração do ALMRun
+  ru: Импортировать настройки ALMRun
+  fr: Importer la configuration d'ALMRun
+  ko: ALMRun 설정 가져오기
+  th: นำเข้าการตั้งค่า ALMRun
+  vi: Nhập cấu hình ALMRun
+  it: Importa la configurazione di ALMRun
+  pl: Importuj konfigurację ALMRun
+  uk: Імпортувати налаштування ALMRun
+launcher.imported:
+  en: "Imported %{added} commands, %{skipped} skipped"
+  zh-TW: "已匯入 %{added} 條指令，略過 %{skipped} 條"
+  zh-CN: "已导入 %{added} 条命令，跳过 %{skipped} 条"
+  ja: "%{added} 件のコマンドを読み込み、%{skipped} 件を飛ばしました"
+  de: "%{added} Befehle importiert, %{skipped} übersprungen"
+  es: "Importados %{added} comandos, %{skipped} omitidos"
+  pt-BR: "%{added} comandos importados, %{skipped} ignorados"
+  ru: "Импортировано команд: %{added}, пропущено: %{skipped}"
+  fr: "%{added} commandes importées, %{skipped} ignorées"
+  ko: "명령 %{added}개를 가져오고 %{skipped}개를 건너뛰었습니다"
+  th: "นำเข้า %{added} คำสั่ง ข้าม %{skipped}"
+  vi: "Đã nhập %{added} lệnh, bỏ qua %{skipped}"
+  it: "Importati %{added} comandi, %{skipped} saltati"
+  pl: "Zaimportowano poleceń: %{added}, pominięto: %{skipped}"
+  uk: "Імпортовано команд: %{added}, пропущено: %{skipped}"
+launcher.import_failed:
+  en: Could not read the configuration
+  zh-TW: 無法讀取設定檔
+  zh-CN: 无法读取配置文件
+  ja: 設定を読み込めませんでした
+  de: Die Konfiguration konnte nicht gelesen werden
+  es: No se pudo leer la configuración
+  pt-BR: Não foi possível ler a configuração
+  ru: Не удалось прочитать настройки
+  fr: Impossible de lire la configuration
+  ko: 설정을 읽을 수 없습니다
+  th: อ่านการตั้งค่าไม่สำเร็จ
+  vi: Không đọc được cấu hình
+  it: Impossibile leggere la configurazione
+  pl: Nie można odczytać konfiguracji
+  uk: Не вдалося прочитати налаштування
+launcher.manager:
+  en: Command manager
+  zh-TW: 指令管理員
+  zh-CN: 命令管理器
+  ja: コマンドマネージャー
+  de: Befehlsverwaltung
+  es: Gestor de comandos
+  pt-BR: Gerenciador de comandos
+  ru: Управление командами
+  fr: Gestionnaire de commandes
+  ko: 명령 관리자
+  th: ตัวจัดการคำสั่ง
+  vi: Trình quản lý lệnh
+  it: Gestore dei comandi
+  pl: Menedżer poleceń
+  uk: Керування командами
+launcher.manager_filter:
+  en: Filter commands
+  zh-TW: 篩選指令
+  zh-CN: 筛选命令
+  ja: コマンドを絞り込む
+  de: Befehle filtern
+  es: Filtrar comandos
+  pt-BR: Filtrar comandos
+  ru: Фильтр команд
+  fr: Filtrer les commandes
+  ko: 명령 필터
+  th: กรองคำสั่ง
+  vi: Lọc lệnh
+  it: Filtra i comandi
+  pl: Filtruj polecenia
+  uk: Фільтр команд
+launcher.manager_line:
+  en: Command line
+  zh-TW: 命令列
+  zh-CN: 命令行
+  ja: コマンドライン
+  de: Befehlszeile
+  es: Línea de comandos
+  pt-BR: Linha de comando
+  ru: Командная строка
+  fr: Ligne de commande
+  ko: 명령줄
+  th: บรรทัดคำสั่ง
+  vi: Dòng lệnh
+  it: Riga di comando
+  pl: Wiersz polecenia
+  uk: Командний рядок
+launcher.manager_dir:
+  en: Working folder
+  zh-TW: 工作目錄
+  zh-CN: 工作目录
+  ja: 作業フォルダー
+  de: Arbeitsordner
+  es: Carpeta de trabajo
+  pt-BR: Pasta de trabalho
+  ru: Рабочая папка
+  fr: Dossier de travail
+  ko: 작업 폴더
+  th: โฟลเดอร์ทำงาน
+  vi: Thư mục làm việc
+  it: Cartella di lavoro
+  pl: Folder roboczy
+  uk: Робоча папка
+launcher.manager_desc:
+  en: Note
+  zh-TW: 備註
+  zh-CN: 备注
+  ja: メモ
+  de: Notiz
+  es: Nota
+  pt-BR: Nota
+  ru: Заметка
+  fr: Note
+  ko: 메모
+  th: หมายเหตุ
+  vi: Ghi chú
+  it: Nota
+  pl: Notatka
+  uk: Нотатка
+launcher.manager_type:
+  en: Type
+  zh-TW: 類型
+  zh-CN: 类型
+  ja: 種類
+  de: Typ
+  es: Tipo
+  pt-BR: Tipo
+  ru: Тип
+  fr: Type
+  ko: 종류
+  th: ประเภท
+  vi: Loại
+  it: Tipo
+  pl: Typ
+  uk: Тип
+launcher.manager_hotkey:
+  en: Hotkey
+  zh-TW: 快速鍵
+  zh-CN: 快捷键
+  ja: キー
+  de: Taste
+  es: Atajo
+  pt-BR: Atalho
+  ru: Клавиша
+  fr: Raccourci
+  ko: 단축키
+  th: ปุ่มลัด
+  vi: Phím tắt
+  it: Scorciatoia
+  pl: Skrót
+  uk: Клавіша
+launcher.manager_uses:
+  en: Runs
+  zh-TW: 次數
+  zh-CN: 次数
+  ja: 回数
+  de: Starts
+  es: Usos
+  pt-BR: Usos
+  ru: Запуски
+  fr: Usages
+  ko: 횟수
+  th: จำนวนรัน
+  vi: Lượt chạy
+  it: Usi
+  pl: Uruchomienia
+  uk: Запуски
+launcher.menu_manager:
+  en: Manage commands…
+  zh-TW: 命令管理員…
+  zh-CN: 命令管理器…
+  ja: コマンド管理…
+  de: Befehle verwalten…
+  es: Gestionar comandos…
+  pt-BR: Gerenciar comandos…
+  ru: Управление командами…
+  fr: Gérer les commandes…
+  ko: 명령 관리…
+  th: จัดการคำสั่ง…
+  vi: Quản lý lệnh…
+  it: Gestisci comandi…
+  pl: Zarządzaj poleceniami…
+  uk: Керування командами…
+launcher.manager_used:
+  en: Last used
+  zh-TW: 最後呼叫
+  zh-CN: 最后调用
+  ja: 最終使用
+  de: Zuletzt benutzt
+  es: Último uso
+  pt-BR: Último uso
+  ru: Последний запуск
+  fr: Dernier usage
+  ko: 마지막 사용
+  th: ใช้ล่าสุด
+  vi: Dùng gần nhất
+  it: Ultimo uso
+  pl: Ostatnie użycie
+  uk: Останній запуск
+launcher.manager_never:
+  en: Never
+  zh-TW: 從未
+  zh-CN: 从未
+  ja: なし
+  de: Nie
+  es: Nunca
+  pt-BR: Nunca
+  ru: Никогда
+  fr: Jamais
+  ko: 없음
+  th: ไม่เคย
+  vi: Chưa từng
+  it: Mai
+  pl: Nigdy
+  uk: Ніколи
+launcher.manager_count:
+  en: "%{count} commands"
+  zh-TW: "共 %{count} 條指令"
+  zh-CN: "共 %{count} 条命令"
+  ja: "%{count} 件のコマンド"
+  de: "%{count} Befehle"
+  es: "%{count} comandos"
+  pt-BR: "%{count} comandos"
+  ru: "Команд: %{count}"
+  fr: "%{count} commandes"
+  ko: "명령 %{count}개"
+  th: "%{count} คำสั่ง"
+  vi: "%{count} lệnh"
+  it: "%{count} comandi"
+  pl: "Poleceń: %{count}"
+  uk: "Команд: %{count}"
+launcher.manager_none:
+  en: No command matches the filter
+  zh-TW: 沒有指令符合篩選
+  zh-CN: 没有命令符合筛选
+  ja: 絞り込みに合うコマンドがありません
+  de: Kein Befehl passt zum Filter
+  es: Ningún comando coincide con el filtro
+  pt-BR: Nenhum comando corresponde ao filtro
+  ru: Ни одна команда не подходит под фильтр
+  fr: Aucune commande ne correspond au filtre
+  ko: 필터에 맞는 명령이 없습니다
+  th: ไม่มีคำสั่งที่ตรงกับตัวกรอง
+  vi: Không có lệnh nào khớp bộ lọc
+  it: Nessun comando corrisponde al filtro
+  pl: Żadne polecenie nie pasuje do filtra
+  uk: Жодна команда не відповідає фільтру
+launcher.manager_pick:
+  en: Select a command to change it
+  zh-TW: 選取一條指令以修改
+  zh-CN: 选择一条命令以修改
+  ja: 変更するコマンドを選んでください
+  de: Einen Befehl auswählen, um ihn zu ändern
+  es: Selecciona un comando para cambiarlo
+  pt-BR: Selecione um comando para alterá-lo
+  ru: Выберите команду, чтобы изменить её
+  fr: Sélectionnez une commande pour la modifier
+  ko: 바꿀 명령을 선택하세요
+  th: เลือกคำสั่งเพื่อแก้ไข
+  vi: Chọn một lệnh để sửa
+  it: Seleziona un comando per modificarlo
+  pl: Wybierz polecenie, aby je zmienić
+  uk: Виберіть команду, щоб її змінити
+launcher.manager_no_hotkey:
+  en: None
+  zh-TW: 無
+  zh-CN: 无
+  ja: なし
+  de: Keine
+  es: Ninguna
+  pt-BR: Nenhuma
+  ru: Нет
+  fr: Aucun
+  ko: 없음
+  th: ไม่มี
+  vi: Không có
+  it: Nessuna
+  pl: Brak
+  uk: Немає
+launcher.manager_record:
+  en: Record a hotkey
+  zh-TW: 錄製快速鍵
+  zh-CN: 录制快捷键
+  ja: キーを記録
+  de: Taste aufzeichnen
+  es: Grabar un atajo
+  pt-BR: Gravar um atalho
+  ru: Записать клавишу
+  fr: Enregistrer un raccourci
+  ko: 단축키 기록
+  th: บันทึกปุ่มลัด
+  vi: Ghi phím tắt
+  it: Registra una scorciatoia
+  pl: Nagraj skrót
+  uk: Записати клавішу
+launcher.manager_clear:
+  en: Clear
+  zh-TW: 清除
+  zh-CN: 清除
+  ja: 解除
+  de: Entfernen
+  es: Quitar
+  pt-BR: Remover
+  ru: Убрать
+  fr: Retirer
+  ko: 지우기
+  th: ล้าง
+  vi: Bỏ
+  it: Rimuovi
+  pl: Wyczyść
+  uk: Прибрати
+launcher.kind_program:
+  en: Program
+  zh-TW: 程式
+  zh-CN: 程序
+  ja: プログラム
+  de: Programm
+  es: Programa
+  pt-BR: Programa
+  ru: Программа
+  fr: Programme
+  ko: 프로그램
+  th: โปรแกรม
+  vi: Chương trình
+  it: Programma
+  pl: Program
+  uk: Програма
+launcher.kind_keys:
+  en: Keys
+  zh-TW: 按鍵
+  zh-CN: 按键
+  ja: キー送信
+  de: Tasten
+  es: Teclas
+  pt-BR: Teclas
+  ru: Клавиши
+  fr: Touches
+  ko: 키 입력
+  th: ปุ่ม
+  vi: Phím
+  it: Tasti
+  pl: Klawisze
+  uk: Клавіші
+launcher.kind_window:
+  en: Window
+  zh-TW: 視窗
+  zh-CN: 窗口
+  ja: ウィンドウ
+  de: Fenster
+  es: Ventana
+  pt-BR: Janela
+  ru: Окно
+  fr: Fenêtre
+  ko: 창
+  th: หน้าต่าง
+  vi: Cửa sổ
+  it: Finestra
+  pl: Okno
+  uk: Вікно
+launcher.kind_clipboard:
+  en: Clipboard
+  zh-TW: 剪貼簿
+  zh-CN: 剪贴板
+  ja: クリップボード
+  de: Zwischenablage
+  es: Portapapeles
+  pt-BR: Área de transferência
+  ru: Буфер обмена
+  fr: Presse-papiers
+  ko: 클립보드
+  th: คลิปบอร์ด
+  vi: Khay nhớ tạm
+  it: Appunti
+  pl: Schowek
+  uk: Буфер обміну
+launcher.enabled:
+  en: Enabled
+  zh-TW: 已啟用
+  zh-CN: 已启用
+  ja: 有効
+  de: Aktiviert
+  es: Activado
+  pt-BR: Ativado
+  ru: Включена
+  fr: Activée
+  ko: 사용
+  th: เปิดใช้
+  vi: Đang bật
+  it: Attivo
+  pl: Włączone
+  uk: Увімкнено
+launcher.disabled:
+  en: Disabled
+  zh-TW: 已停用
+  zh-CN: 已停用
+  ja: 無効
+  de: Deaktiviert
+  es: Desactivado
+  pt-BR: Desativado
+  ru: Отключена
+  fr: Désactivée
+  ko: 사용 안 함
+  th: ปิดใช้
+  vi: Đang tắt
+  it: Disattivo
+  pl: Wyłączone
+  uk: Вимкнено
+launcher.action_run:
+  en: Run
+  zh-TW: 執行
+  zh-CN: 运行
+  ja: 実行
+  de: Ausführen
+  es: Ejecutar
+  pt-BR: Executar
+  ru: Запустить
+  fr: Exécuter
+  ko: 실행
+  th: รัน
+  vi: Chạy
+  it: Esegui
+  pl: Uruchom
+  uk: Запустити
+launcher.new_command:
+  en: New command
+  zh-TW: 新指令
+  zh-CN: 新命令
+  ja: 新しいコマンド
+  de: Neuer Befehl
+  es: Comando nuevo
+  pt-BR: Novo comando
+  ru: Новая команда
+  fr: Nouvelle commande
+  ko: 새 명령
+  th: คำสั่งใหม่
+  vi: Lệnh mới
+  it: Nuovo comando
+  pl: Nowe polecenie
+  uk: Нова команда
+launcher.new_keys:
+  en: Key sequence
+  zh-TW: 按鍵序列
+  zh-CN: 按键序列
+  ja: キー送信
+  de: Tastenfolge
+  es: Secuencia de teclas
+  pt-BR: Sequência de teclas
+  ru: Последовательность клавиш
+  fr: Séquence de touches
+  ko: 키 입력
+  th: ลำดับปุ่ม
+  vi: Chuỗi phím
+  it: Sequenza di tasti
+  pl: Sekwencja klawiszy
+  uk: Послідовність клавіш
+launcher.new_window:
+  en: Window action
+  zh-TW: 視窗動作
+  zh-CN: 窗口动作
+  ja: ウィンドウ操作
+  de: Fensteraktion
+  es: Acción de ventana
+  pt-BR: Ação de janela
+  ru: Действие с окном
+  fr: Action de fenêtre
+  ko: 창 동작
+  th: การกระทำกับหน้าต่าง
+  vi: Thao tác cửa sổ
+  it: Azione sulla finestra
+  pl: Akcja okna
+  uk: Дія з вікном
+launcher.new_clipboard:
+  en: Clipboard text
+  zh-TW: 剪貼簿文字
+  zh-CN: 剪贴板文本
+  ja: クリップボードの文字
+  de: Zwischenablage-Text
+  es: Texto del portapapeles
+  pt-BR: Texto da área de transferência
+  ru: Текст в буфер обмена
+  fr: Texte du presse-papiers
+  ko: 클립보드 텍스트
+  th: ข้อความคลิปบอร์ด
+  vi: Văn bản khay nhớ tạm
+  it: Testo negli appunti
+  pl: Tekst schowka
+  uk: Текст у буфер обміну
+launcher.menu_add_program:
+  en: Program, file or URL…
+  zh-TW: 程式、檔案或網址…
+  zh-CN: 程序、文件或网址…
+  ja: プログラム、ファイル、URL…
+  de: Programm, Datei oder URL…
+  es: Programa, archivo o URL…
+  pt-BR: Programa, arquivo ou URL…
+  ru: Программа, файл или URL…
+  fr: Programme, fichier ou URL…
+  ko: 프로그램, 파일 또는 URL…
+  th: โปรแกรม ไฟล์ หรือ URL…
+  vi: Chương trình, tệp hoặc URL…
+  it: Programma, file o URL…
+  pl: Program, plik lub URL…
+  uk: Програма, файл або URL…
+launcher.menu_add_keys:
+  en: Key sequence…
+  zh-TW: 按鍵序列…
+  zh-CN: 按键序列…
+  ja: キー送信…
+  de: Tastenfolge…
+  es: Secuencia de teclas…
+  pt-BR: Sequência de teclas…
+  ru: Последовательность клавиш…
+  fr: Séquence de touches…
+  ko: 키 입력…
+  th: ลำดับปุ่ม…
+  vi: Chuỗi phím…
+  it: Sequenza di tasti…
+  pl: Sekwencja klawiszy…
+  uk: Послідовність клавіш…
+launcher.menu_add_window:
+  en: Window action…
+  zh-TW: 視窗動作…
+  zh-CN: 窗口动作…
+  ja: ウィンドウ操作…
+  de: Fensteraktion…
+  es: Acción de ventana…
+  pt-BR: Ação de janela…
+  ru: Действие с окном…
+  fr: Action de fenêtre…
+  ko: 창 동작…
+  th: การกระทำกับหน้าต่าง…
+  vi: Thao tác cửa sổ…
+  it: Azione sulla finestra…
+  pl: Akcja okna…
+  uk: Дія з вікном…
+launcher.menu_add_clipboard:
+  en: Clipboard text…
+  zh-TW: 剪貼簿文字…
+  zh-CN: 剪贴板文本…
+  ja: クリップボードの文字…
+  de: Zwischenablage-Text…
+  es: Texto del portapapeles…
+  pt-BR: Texto da área de transferência…
+  ru: Текст в буфер обмена…
+  fr: Texte du presse-papiers…
+  ko: 클립보드 텍스트…
+  th: ข้อความคลิปบอร์ด…
+  vi: Văn bản khay nhớ tạm…
+  it: Testo negli appunti…
+  pl: Tekst schowka…
+  uk: Текст у буфер обміну…
+launcher.menu_add_back:
+  en: Back
+  zh-TW: 返回
+  zh-CN: 返回
+  ja: 戻る
+  de: Zurück
+  es: Atrás
+  pt-BR: Voltar
+  ru: Назад
+  fr: Retour
+  ko: 뒤로
+  th: กลับ
+  vi: Quay lại
+  it: Indietro
+  pl: Wstecz
+  uk: Назад
+launcher.name_taken:
+  en: Another command has that name
+  zh-TW: 這個名稱已屬於其他指令
+  zh-CN: 这个名称已属于其他命令
+  ja: その名前は別のコマンドが使っています
+  de: Dieser Name gehört einem anderen Befehl
+  es: Otro comando tiene ese nombre
+  pt-BR: Outro comando usa esse nome
+  ru: Это имя занято другой командой
+  fr: Un autre raccourci porte ce nom
+  ko: 다른 명령이 그 이름을 사용합니다
+  th: ชื่อนี้เป็นของคำสั่งอื่น
+  vi: Lệnh khác đã dùng tên này
+  it: Un altro comando ha quel nome
+  pl: Ta nazwa należy do innego polecenia
+  uk: Це ім'я належить іншій команді
+cmd.manage_launcher:
+  en: Command manager
+  zh-TW: 指令管理員
+  zh-CN: 命令管理器
+  ja: コマンドマネージャー
+  de: Befehlsverwaltung
+  es: Gestor de comandos
+  pt-BR: Gerenciador de comandos
+  ru: Управление командами
+  fr: Gestionnaire de commandes
+  ko: 명령 관리자
+  th: ตัวจัดการคำสั่ง
+  vi: Trình quản lý lệnh
+  it: Gestore dei comandi
+  pl: Menedżer poleceń
+  uk: Керування командами
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理
@@ -2897,6 +3921,38 @@ cmd.open_in_split:
   it: Apri cartella nel riquadro diviso
   pl: Otwórz folder w podzielonym okienku
   uk: Відкрити папку в розділеній панелі
+cmd.split_vertical:
+  en: Split pane left and right
+  zh-TW: 左右分割窗格
+  zh-CN: 左右拆分窗格
+  de: Bereich links und rechts teilen
+  es: Dividir el panel a izquierda y derecha
+  pt-BR: Dividir o painel à esquerda e à direita
+  ja: ペインを左右に分割
+  ru: "Разделить панель слева и справа"
+  fr: "Diviser le volet à gauche et à droite"
+  ko: "창을 좌우로 나누기"
+  th: "แยกบานหน้าต่างซ้ายขวา"
+  vi: Chia ngăn trái phải
+  it: Dividi il riquadro a sinistra e a destra
+  pl: Podziel okienko na lewo i prawo
+  uk: Розділити панель ліворуч і праворуч
+cmd.split_horizontal:
+  en: Split pane top and bottom
+  zh-TW: 上下分割窗格
+  zh-CN: 上下拆分窗格
+  de: Bereich oben und unten teilen
+  es: Dividir el panel arriba y abajo
+  pt-BR: Dividir o painel em cima e embaixo
+  ja: ペインを上下に分割
+  ru: "Разделить панель сверху и снизу"
+  fr: "Diviser le volet en haut et en bas"
+  ko: "창을 위아래로 나누기"
+  th: "แยกบานหน้าต่างบนล่าง"
+  vi: Chia ngăn trên dưới
+  it: Dividi il riquadro sopra e sotto
+  pl: Podziel okienko góra i dół
+  uk: Розділити панель зверху та знизу
 cmd.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟
@@ -3939,3 +4995,213 @@ layout.shown_done:
   it: "Mostrato: %{name}"
   pl: "Pokazano: %{name}"
   uk: "Показано: %{name}"
+
+# ─── The launcher entry dialog (L-26): one file or folder added to the launcher
+launcher.entry_title:
+  en: "Add to launcher"
+  zh-TW: "新增至啟動器"
+  zh-CN: "添加到启动器"
+  de: "Zum Schnellstart hinzufügen"
+  es: "Añadir al lanzador"
+  pt-BR: "Adicionar ao iniciador"
+  ja: "ランチャーに追加"
+  ru: "Добавить в лаунчер"
+  fr: "Ajouter au lanceur"
+  ko: "실행기에 추가"
+  th: "เพิ่มในตัวเรียกใช้"
+  vi: "Thêm vào trình khởi chạy"
+  it: "Aggiungi all'avvio rapido"
+  pl: "Dodaj do programu startowego"
+  uk: "Додати до лаунчера"
+launcher.entry_advanced:
+  en: "Advanced options"
+  zh-TW: "進階選項"
+  zh-CN: "高级选项"
+  de: "Erweiterte Optionen"
+  es: "Opciones avanzadas"
+  pt-BR: "Opções avançadas"
+  ja: "詳細オプション"
+  ru: "Дополнительные параметры"
+  fr: "Options avancées"
+  ko: "고급 옵션"
+  th: "ตัวเลือกขั้นสูง"
+  vi: "Tùy chọn nâng cao"
+  it: "Opzioni avanzate"
+  pl: "Opcje zaawansowane"
+  uk: "Додаткові параметри"
+launcher.entry_hidden:
+  en: "Run hidden"
+  zh-TW: "隱藏執行"
+  zh-CN: "隐藏运行"
+  de: "Verdeckt ausführen"
+  es: "Ejecutar oculto"
+  pt-BR: "Executar oculto"
+  ja: "非表示で実行"
+  ru: "Запустить скрыто"
+  fr: "Exécuter masqué"
+  ko: "숨겨서 실행"
+  th: "เรียกใช้แบบซ่อน"
+  vi: "Chạy ẩn"
+  it: "Esegui nascosto"
+  pl: "Uruchom ukryte"
+  uk: "Запустити приховано"
+launcher.entry_elevated:
+  en: "As administrator"
+  zh-TW: "系統管理員"
+  zh-CN: "管理员权限"
+  de: "Als Administrator"
+  es: "Como administrador"
+  pt-BR: "Como administrador"
+  ja: "管理者として"
+  ru: "От имени администратора"
+  fr: "En administrateur"
+  ko: "관리자 권한"
+  th: "ในฐานะผู้ดูแลระบบ"
+  vi: "Chạy với quyền quản trị"
+  it: "Come amministratore"
+  pl: "Jako administrator"
+  uk: "Від імені адміністратора"
+launcher.entry_single:
+  en: "One instance"
+  zh-TW: "單一實例"
+  zh-CN: "单实例"
+  de: "Nur eine Instanz"
+  es: "Una sola instancia"
+  pt-BR: "Uma instância"
+  ja: "単一インスタンス"
+  ru: "Один экземпляр"
+  fr: "Une seule instance"
+  ko: "단일 인스턴스"
+  th: "อินสแตนซ์เดียว"
+  vi: "Một phiên bản"
+  it: "Una sola istanza"
+  pl: "Jedna instancja"
+  uk: "Один екземпляр"
+launcher.entry_args:
+  en: "Needs arguments"
+  zh-TW: "需要參數"
+  zh-CN: "需要参数"
+  de: "Braucht Argumente"
+  es: "Necesita argumentos"
+  pt-BR: "Precisa de argumentos"
+  ja: "引数が必要"
+  ru: "Нужны аргументы"
+  fr: "Nécessite des arguments"
+  ko: "인수 필요"
+  th: "ต้องมีอาร์กิวเมนต์"
+  vi: "Cần đối số"
+  it: "Richiede argomenti"
+  pl: "Wymaga argumentów"
+  uk: "Потрібні аргументи"
+launcher.entry_debug:
+  en: "Debug mode"
+  zh-TW: "偵錯模式"
+  zh-CN: "调试模式"
+  de: "Debug-Modus"
+  es: "Modo de depuración"
+  pt-BR: "Modo de depuração"
+  ja: "デバッグモード"
+  ru: "Режим отладки"
+  fr: "Mode débogage"
+  ko: "디버그 모드"
+  th: "โหมดดีบัก"
+  vi: "Chế độ gỡ lỗi"
+  it: "Modalità debug"
+  pl: "Tryb debugowania"
+  uk: "Режим налагодження"
+launcher.entry_console:
+  en: "Keep console window"
+  zh-TW: "保留 cmd 視窗"
+  zh-CN: "保留 cmd 窗口"
+  de: "Konsolenfenster behalten"
+  es: "Mantener la ventana de consola"
+  pt-BR: "Manter a janela do console"
+  ja: "コンソール ウィンドウを残す"
+  ru: "Оставить окно консоли"
+  fr: "Garder la fenêtre de console"
+  ko: "콘솔 창 유지"
+  th: "เก็บหน้าต่างคอนโซล"
+  vi: "Giữ cửa sổ console"
+  it: "Mantieni la finestra della console"
+  pl: "Zachowaj okno konsoli"
+  uk: "Залишити вікно консолі"
+launcher.entry_force64:
+  en: "Force 64-bit"
+  zh-TW: "強制以 64 位元執行"
+  zh-CN: "强制以 64 位运行"
+  de: "64-Bit erzwingen"
+  es: "Forzar 64 bits"
+  pt-BR: "Forçar 64 bits"
+  ja: "64 ビットを強制"
+  ru: "Принудительно 64 бита"
+  fr: "Forcer le 64 bits"
+  ko: "64비트 강제"
+  th: "บังคับ 64 บิต"
+  vi: "Buộc chạy 64-bit"
+  it: "Forza 64 bit"
+  pl: "Wymuś 64 bity"
+  uk: "Примусово 64 біти"
+launcher.entry_ok:
+  en: "Add"
+  zh-TW: "確定"
+  zh-CN: "确定"
+  de: "Hinzufügen"
+  es: "Añadir"
+  pt-BR: "Adicionar"
+  ja: "追加"
+  ru: "Добавить"
+  fr: "Ajouter"
+  ko: "추가"
+  th: "เพิ่ม"
+  vi: "Thêm"
+  it: "Aggiungi"
+  pl: "Dodaj"
+  uk: "Додати"
+launcher.entry_taken:
+  en: "The launcher already has a command with this name or line"
+  zh-TW: "啟動器中已有相同名稱或命令"
+  zh-CN: "启动器中已有相同名称或命令"
+  de: "Der Schnellstart hat bereits einen Befehl mit diesem Namen oder dieser Zeile"
+  es: "El lanzador ya tiene un comando con este nombre o línea"
+  pt-BR: "O iniciador já tem um comando com este nome ou linha"
+  ja: "同じ名前またはコマンドの項目が既にあります"
+  ru: "В лаунчере уже есть команда с таким именем или строкой"
+  fr: "Le lanceur a déjà une commande avec ce nom ou cette ligne"
+  ko: "실행기에 같은 이름 또는 명령이 이미 있습니다"
+  th: "ตัวเรียกใช้มีคำสั่งที่ใช้ชื่อหรือบรรทัดนี้อยู่แล้ว"
+  vi: "Trình khởi chạy đã có lệnh cùng tên hoặc cùng dòng"
+  it: "L'avvio rapido ha già un comando con questo nome o questa riga"
+  pl: "Program startowy ma już polecenie o tej nazwie lub wierszu"
+  uk: "У лаунчері вже є команда з такою назвою або рядком"
+launcher.entry_no_command:
+  en: "The command line is empty"
+  zh-TW: "命令不能為空"
+  zh-CN: "命令不能为空"
+  de: "Die Befehlszeile ist leer"
+  es: "La línea de comandos está vacía"
+  pt-BR: "A linha de comando está vazia"
+  ja: "コマンドが空です"
+  ru: "Командная строка пуста"
+  fr: "La ligne de commande est vide"
+  ko: "명령이 비어 있습니다"
+  th: "บรรทัดคำสั่งว่างเปล่า"
+  vi: "Dòng lệnh trống"
+  it: "La riga di comando è vuota"
+  pl: "Wiersz polecenia jest pusty"
+  uk: "Командний рядок порожній"
+launcher.debug_title:
+  en: "Debug mode"
+  zh-TW: "偵錯模式"
+  zh-CN: "调试模式"
+  de: "Debug-Modus"
+  es: "Modo de depuración"
+  pt-BR: "Modo de depuração"
+  ja: "デバッグモード"
+  ru: "Режим отладки"
+  fr: "Mode débogage"
+  ko: "디버그 모드"
+  th: "โหมดดีบัก"
+  vi: "Chế độ gỡ lỗi"
+  it: "Modalità debug"
+  pl: "Tryb debugowania"
+  uk: "Режим налагодження"

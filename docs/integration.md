@@ -149,7 +149,8 @@ ignored.
 }
 ```
 
-- The structure is Arke's own: windows, their tabs, and each tab's panes (two in split view).
+- The structure is Arke's own: windows, their tabs, and each tab's panes (up to 8, split side by
+  side or one above the other).
 - Each level has exactly one `active: true`. `windows` are front to back (Z-order), so the first,
   active window is the one used last.
 - `hwnd` is the window's handle in hex, for sending it `WM_COPYDATA` or activating it.

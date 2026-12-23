@@ -363,8 +363,15 @@ impl Explorer {
         }
         self.filter.content = None;
         let similar = key.4;
+        // Sections are made from the order the list is in, so a ranked list would split them:
+        // grouped folders keep their sections, in the folder's own order.
+        let ranked = !self.grouping();
+        let dir = model.path.clone();
         if entries.len() <= INLINE_FILTER_MAX {
-            let found = filter_by_query(&entries, &query, similar).unwrap_or_default();
+            let mut found = filter_by_query(&entries, &query, similar).unwrap_or_default();
+            if ranked {
+                rank_filtered(&dir, &query, &mut found);
+            }
             self.filter.result = Some(Filtered::new(key, &query, found));
             self.filter.inflight = None;
             self.filter.task = None;
@@ -376,7 +383,10 @@ impl Explorer {
             let (query, found) = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = filter_by_query(&entries, &query, similar).unwrap_or_default();
+                    let mut found = filter_by_query(&entries, &query, similar).unwrap_or_default();
+                    if ranked {
+                        rank_filtered(&dir, &query, &mut found);
+                    }
                     (query, found)
                 })
                 .await;
@@ -488,11 +498,59 @@ impl Explorer {
             self.update_search(cx);
         } else {
             self.similar.unfocus();
+            // Filters list the similar names by default: types as typed first, then the ones
+            // that only have its letters in order, under their open row (as in Listary).
+            if !self.query.trim().is_empty() {
+                self.open_similar();
+            }
             self.ensure_filtered(cx);
             self.resolve_cursor();
             self.scroll_to_top();
         }
         cx.notify();
+    }
+
+    /// A character typed in the list filters it, as typing in Listary does: it joins the filter
+    /// box's text, the list narrows to what matches and the cursor moves to the first match.
+    /// Called by the list's keys (`selection.rs`) and by a committed input method text
+    /// (`list_ime.rs`). False while searching (keys go to the box) or with nothing listed.
+    pub(super) fn filter_typed(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.search.mode || self.model.is_none() {
+            return false;
+        }
+        let typed = format!("{}{text}", self.filter_input.read(cx).text());
+        self.write_filter_text(typed, cx);
+        true
+    }
+
+    /// Backspace in the list, while filtering: takes back the last character of the filter.
+    /// False with no filter, where the key keeps its own meaning.
+    pub(super) fn filter_backspace(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_filtering() {
+            return false;
+        }
+        let text = self.filter_input.read(cx).text().to_owned();
+        let short = text.char_indices().next_back().map_or_else(String::new, |(at, _)| {
+            text[..at].to_owned()
+        });
+        self.write_filter_text(short, cx);
+        true
+    }
+
+    /// The filter box's text replaced from the list; the keyboard stays in the list.
+    fn write_filter_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let end = text.len();
+        self.filter_input.update(cx, |input, cx| {
+            input.replace_text(text.clone(), cx);
+            input.select_range(end..end, cx);
+        });
+        self.query = arke_core::index_query::join_conditions(&self.filter_terms, &text);
+        self.on_query_changed(cx);
+        // The first match, as Listary: Enter then opens what the text found.
+        let listed = self.view().is_some_and(|view| !view.is_empty());
+        if listed {
+            self.select_index(0, cx);
+        }
     }
 
     /// Clears the filter text and leaves search mode.
@@ -641,4 +699,16 @@ impl Explorer {
         .unwrap_or(0);
         self.select_index(ix, cx);
     }
+}
+
+/// A filter's hits in the order the list shows them: best match first, folders before files, then
+/// what was opened or visited most (`arke_core::filter::rank_hits`).
+fn rank_filtered(dir: &Path, query: &Query, found: &mut arke_core::filter::NameHits) {
+    arke_core::filter::rank_hits(
+        &mut found.entries,
+        dir,
+        &query.text,
+        found.similar,
+        crate::search_history::published_for_search().as_deref(),
+    );
 }

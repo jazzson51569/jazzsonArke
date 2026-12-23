@@ -271,7 +271,7 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
     canvas(
         move |b, window, _| {
             if cell.replace(b) != b {
-                crate::redraw::after_this_frame(window);
+                window.refresh();
             }
         },
         |_, (), _, _| {},
@@ -610,7 +610,7 @@ impl Explorer {
         self.row_fold.row = Some(fold);
         // A path bar squeezed narrow (as laid out on the last frame) keeps only the current
         // folder.
-        let slot = self.path_bar.room();
+        let slot = self.path_bar.slot.get();
         let compact = fold.squeezed && slot > px(0.) && slot < path_compact_below();
         // Tabs in the title bar: the path box doubles as the search box, in the same slot.
         let search = self.path_shows_search(window, cx);

@@ -1,13 +1,13 @@
-//! Tests of the delta over an installed index and of merging it into the index.
+//! Tests of the overlay and of merging it into the index.
 
 use super::*;
 use crate::fake::FakeFs;
 use crate::fs::Fs;
 
-/// Items made and taken out again leave nothing once the delta is compacted.
+/// Records folded into the index are dropped with the room they took.
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn a_compacted_delta_gives_its_room_back() {
+fn a_pruned_overlay_gives_its_room_back() {
+    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -16,27 +16,26 @@ fn a_compacted_delta_gives_its_room_back() {
         size: 1,
         modified: 0,
     };
-    let (_, mut delta) = with_changes(sample(), &[]);
     for i in 0..20_000 {
-        let path = PathBuf::from(format!(r"C:\Users\me\out{i}.o"));
-        delta.record(&path, Some(&seen));
-        delta.record(&path, None);
+        overlay.record(PathBuf::from(format!(r"C:\build\out{i}.o")), Some(seen));
+        overlay.record(PathBuf::from(format!(r"C:\old\gone{i}.o")), None);
     }
-    delta.record(Path::new(r"C:\Users\me\later.txt"), Some(&seen));
-    assert_eq!(delta.dead_len(), 20_000);
-    let compact = delta.compacted();
-    assert_eq!(compact.len(), 1);
+    let seq = overlay.seq();
+    overlay.record(PathBuf::from(r"C:\later.txt"), Some(seen));
+    overlay.prune_merged(seq, &[]);
+    assert_eq!(overlay.len(), 1);
     assert!(
-        compact.heap_bytes() < delta.heap_bytes() / 4,
+        overlay.added.capacity() < 100 && overlay.removed.capacity() < 100,
         "{} / {}",
-        compact.heap_bytes(),
-        delta.heap_bytes()
+        overlay.added.capacity(),
+        overlay.removed.capacity()
     );
 }
 
+/// Files added after the build that score the same come back in the same order every time,
+/// and the same ones survive the limit: shorter names first, then by path, like the index.
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_delta_adds_and_removes_after_the_build() {
+fn overlay_ties_keep_a_fixed_order() {
     let file = Some(Seen {
         is_dir: false,
         hidden: false,
@@ -45,18 +44,48 @@ fn the_delta_adds_and_removes_after_the_build() {
         size: 5,
         modified: 0,
     });
-    let (index, mut delta) = with_changes(sample(), &[]);
-    delta.record(Path::new(r"C:\Users\me\new-report.md"), file.as_ref());
-    delta.record(Path::new(r"C:\Users\me\Documents\report.docx"), None);
-    let found = paths(&find_with(&index, &delta, "report", 50, false));
+    let names: Vec<String> = (0..40)
+        .map(|i| format!(r"C:\new\report-{i:02}.md"))
+        .chain([r"C:\new\z\report.md".to_owned()])
+        .collect();
+    let build = |order: &mut dyn Iterator<Item = &String>| {
+        let mut overlay = Overlay::default();
+        for name in order {
+            overlay.record(PathBuf::from(name), file);
+        }
+        paths(&overlay.apply(Vec::new(), &q("report"), 10, false))
+    };
+    let forward = build(&mut names.iter());
+    let backward = build(&mut names.iter().rev());
+    assert_eq!(forward, backward);
+    // The shortest name wins the tie; the rest follow by path.
+    assert_eq!(forward[0], r"C:\new\z\report.md");
+    let mut expected = names[..9].to_vec();
+    expected.sort();
+    assert_eq!(forward[1..], expected[..]);
+}
+
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn overlay_adds_and_removes_after_the_build() {
+    let index = sample();
+    let file = Some(Seen {
+        is_dir: false,
+        hidden: false,
+        cloud: false,
+        attrs: 0,
+        size: 5,
+        modified: 0,
+    });
+    let mut overlay = Overlay::default();
+    overlay.record(PathBuf::from(r"C:\Users\me\new-report.md"), file);
+    overlay.record(PathBuf::from(r"C:\Users\me\Documents\report.docx"), None);
+    let found = paths(&overlay.apply(find(&index, "report", 50, false), &q("report"), 50, false));
     assert!(found.contains(&r"C:\Users\me\new-report.md".to_string()));
     assert!(!found.contains(&r"C:\Users\me\Documents\report.docx".to_string()));
     // Back again: no longer removed, and not duplicated.
-    delta.record(
-        Path::new(r"C:\Users\me\Documents\report.docx"),
-        file.as_ref(),
-    );
-    let found = paths(&find_with(&index, &delta, "report", 50, false));
+    overlay.record(PathBuf::from(r"C:\Users\me\Documents\report.docx"), file);
+    let found = paths(&overlay.apply(find(&index, "report", 50, false), &q("report"), 50, false));
     assert_eq!(
         found
             .iter()
@@ -65,22 +94,31 @@ fn the_delta_adds_and_removes_after_the_build() {
         1
     );
     // Folder gone: everything under it is gone.
-    delta.record(Path::new(r"C:\Users\me\Pictures"), None);
-    let found = paths(&find_with(&index, &delta, "cover", 50, false));
+    overlay.record(PathBuf::from(r"C:\Users\me\Pictures"), None);
+    let found = paths(&overlay.apply(find(&index, "cover", 50, false), &q("cover"), 50, false));
     assert!(found.is_empty(), "{found:?}");
-    // The folder condition applies to new items too.
-    let found = paths(&find_with(&index, &delta, r"me\new", 50, false));
+    // The folder condition applies to added items too.
+    let found = paths(&overlay.apply(Vec::new(), &q(r"me\new"), 50, false));
     assert_eq!(found, [r"C:\Users\me\new-report.md"]);
-    assert!(find_with(&index, &delta, r"docs\new", 50, false).is_empty());
+    assert!(
+        overlay
+            .apply(Vec::new(), &q(r"docs\new"), 50, false)
+            .is_empty()
+    );
+    // Rebuild finished: records from before it started are dropped.
+    let at = overlay.seq();
+    overlay.record(PathBuf::from(r"C:\later.txt"), file);
+    overlay.prune_before(at);
+    assert_eq!(overlay.len(), 1);
 }
 
-/// Folding the delta into the index gives what a fresh walk would: new files and moved-in
+/// Folding the overlay into the index gives what a fresh walk would: new files and moved-in
 /// folders appear, deleted files and folders (and everything below) go, changed files get
-/// their new size, a case-only rename takes the new name. A change inside a folder the index
-/// skips isn't recorded at all.
+/// their new size, a case-only rename takes the new name. Records whose folder isn't indexed
+/// stay in the overlay.
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn merging_the_delta_matches_a_fresh_walk() {
+fn merging_the_overlay_matches_a_fresh_walk() {
     let fs = FakeFs::new();
     fs.insert_dir(
         r"C:\docs",
@@ -100,20 +138,18 @@ fn merging_the_delta_matches_a_fresh_walk() {
             true,
         )
     };
-    let (base, mut delta) = with_changes(walk(&fs), &[]);
-    // As the index service records a change: an item found under another spelling only in
-    // letter case is the same item, renamed; under another name (a short one), the old one goes.
+    let base = walk(&fs);
+    let mut overlay = Overlay::default();
+    // As the index service records a change: an item found under another spelling (the
+    // case changed) leaves the old one and goes in under its own.
     let mut record = |path: &str, fs: &FakeFs| {
         let mut path = PathBuf::from(path);
         if let Some(listed) = fs.listed_name(&path) {
-            let old = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            if !old.is_some_and(|old| eq_ignore_case(&old, &listed)) {
-                delta.record(&path, None);
-            }
+            overlay.record(path.clone(), None);
             path.set_file_name(listed);
         }
         let seen = fs.stat(&path).ok().map(|e| Seen::of(&e));
-        delta.record(&path, seen.as_ref())
+        overlay.record(path, seen);
     };
     // A file inside a folder recorded before the folder was deleted: gone with it.
     record(r"C:\old\deep\y.txt", &fs);
@@ -140,17 +176,13 @@ fn merging_the_delta_matches_a_fresh_walk() {
     ] {
         record(p, &fs);
     }
-    // Inside a folder the index skips: not recorded.
+    // Inside a folder the index skips: can't be placed.
     fs.add_file(Path::new(r"C:\proj\node_modules"), "new.js", 1);
-    assert_eq!(
-        record(r"C:\proj\node_modules\new.js", &fs),
-        Recorded::Nothing
-    );
+    record(r"C:\proj\node_modules\new.js", &fs);
 
     let merged = base
         .merged(
-            Some(&delta),
-            None,
+            &overlay,
             &BuildRules {
                 skip_build_dirs: true,
                 ..BuildRules::default()
@@ -158,7 +190,10 @@ fn merging_the_delta_matches_a_fresh_walk() {
             &AtomicBool::new(false),
         )
         .unwrap();
-    assert!(merged.unplaced.is_empty(), "{:?}", merged.unplaced);
+    assert_eq!(
+        merged.unplaced,
+        [PathBuf::from(r"C:\proj\node_modules\new.js")]
+    );
     let fresh = walk(&fs);
     assert_eq!(all_paths(&merged.index), all_paths(&fresh));
     let sizes = |index: &Index| {
@@ -183,37 +218,7 @@ fn merging_the_delta_matches_a_fresh_walk() {
     merged.index.write_to(&mut bytes).unwrap();
     let back = Index::read_from(&mut bytes.as_slice()).unwrap();
     assert_eq!(all_paths(&back), all_paths(&fresh));
-}
-
-/// A merge goes by the bits taken when it started: a folder changed after that (taken out of
-/// the main index, its copy only in a later delta) keeps what is inside it.
-#[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn a_merge_goes_by_the_bits_it_started_with() {
-    let (index, delta) = with_changes(sample(), &[]);
-    let bits = index.gone_bits();
-    let mut later = delta.clone();
-    later.record(
-        Path::new(r"C:\Users\me\Documents"),
-        Some(&Seen {
-            is_dir: true,
-            hidden: false,
-            cloud: false,
-            attrs: 0,
-            size: 0,
-            modified: 5,
-        }),
-    );
-    let merged = index
-        .merged(
-            Some(&delta),
-            Some(bits.as_slice()),
-            &BuildRules::default(),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-    assert_eq!(
-        paths(&find(&merged.index, "report.docx", 5, false)),
-        [r"C:\Users\me\Documents\report.docx"]
-    );
+    // Records it couldn't place stay; the rest go.
+    overlay.prune_merged(overlay.seq(), &merged.unplaced);
+    assert_eq!(overlay.len(), 1);
 }

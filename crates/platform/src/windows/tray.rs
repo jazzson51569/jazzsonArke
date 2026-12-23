@@ -25,11 +25,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
-    GetSystemMetrics, HICON, HWND_MESSAGE, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
-    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterClassW, RegisterWindowMessageW,
-    SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSW,
+    GetSystemMetrics, HICON, HWND_MESSAGE, IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LoadIconW,
+    LoadImageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterClassW,
+    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -42,11 +42,20 @@ const MENU_OPEN: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_TAKEOVER: usize = 3;
 const MENU_UPDATE: usize = 4;
+const MENU_LAUNCHER: usize = 5;
+const MENU_IMPORT: usize = 6;
+const MENU_MANAGE: usize = 7;
 
 /// The menu's words, in the user's language when the menu opens.
 pub struct Labels {
     /// Opens a new window.
     pub open: String,
+    /// Shows the launcher window.
+    pub launcher: String,
+    /// Imports an ALMRun configuration into the launcher.
+    pub import_almrun: String,
+    /// Shows the window that manages the launcher's commands.
+    pub manage_launcher: String,
     /// Switches "Open folders in Arke" on or off.
     pub takeover: String,
     /// Quits Arke.
@@ -66,21 +75,20 @@ static UNNAMED: AtomicBool = AtomicBool::new(false);
 /// Takes such an icon away when Windows never said that its notification is gone.
 const NOTICE_TIMER: usize = 1;
 const NOTICE_AT_MOST_MS: u32 = 60_000;
+/// Adds the icon again when the notification area wasn't there yet: started with Windows, Arke
+/// runs before the taskbar is up and `Shell_NotifyIconW` refuses the icon, which left the resident
+/// process with no way in or out for the whole session.
+const RETRY_TIMER: usize = 2;
+const RETRY_EVERY_MS: u32 = 500;
+const RETRY_TIMES: u32 = 120;
+/// Retries left for [`RETRY_TIMER`].
+static RETRIES_LEFT: AtomicU32 = AtomicU32::new(0);
 /// Whether "Open folders in Arke" is on, for the menu's check mark.
 static TAKEOVER: AtomicBool = AtomicBool::new(false);
 /// Version of an update that was found and isn't installed, for the menu.
 static UPDATE: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 /// Message Windows broadcasts when the taskbar is recreated (id registered at runtime)
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-/// Who is told when the taskbar is created again ([`follow_taskbar_restarts`]).
-static RESTARTS: parking_lot::Mutex<Option<flume::Sender<()>>> = parking_lot::Mutex::new(None);
-
-/// Sends `tx` a message each time Explorer restarts (the taskbar is created again), or stops doing
-/// so with `None`. For what Windows changes at that moment and must be read again then, in place
-/// of a timer. Only heard while the icon's window exists.
-pub fn follow_taskbar_restarts(tx: Option<flume::Sender<()>>) {
-    *RESTARTS.lock() = tx;
-}
 
 /// Set up the command receiver (once); `labels` gives the menu's words each time it opens. Show
 /// the icon separately with [`set_visible`]. `unnamed`: this copy has no shortcut of the
@@ -114,7 +122,18 @@ pub fn set_visible(visible: bool) -> bool {
         FOR_NOTICE.store(false, Ordering::Relaxed);
         return true;
     }
-    make_window().is_some_and(add_icon)
+    let Some(hwnd) = make_window() else {
+        return false;
+    };
+    if add_icon(hwnd) {
+        return true;
+    }
+    // Started with Windows, the notification area isn't up yet: keep trying, or this process stays
+    // invisible for the whole session (no icon, no way to open a window).
+    RETRIES_LEFT.store(RETRY_TIMES, Ordering::Relaxed);
+    // SAFETY: our own window, on the thread that made it; the timer goes with the window.
+    unsafe { SetTimer(Some(hwnd), RETRY_TIMER, RETRY_EVERY_MS, None) };
+    false
 }
 
 /// Shows a Windows notification, which brings Arke's window back when clicked
@@ -325,6 +344,9 @@ fn show_menu(hwnd: HWND) {
     };
     let labels = labels(UPDATE.lock().as_deref());
     let open = wide(&labels.open);
+    let launcher = wide(&labels.launcher);
+    let import_almrun = wide(&labels.import_almrun);
+    let manage_launcher = wide(&labels.manage_launcher);
     let takeover = wide(&labels.takeover);
     let quit = wide(&labels.quit);
     let update: Option<Vec<u16>> = labels.update.as_deref().map(wide);
@@ -344,6 +366,19 @@ fn show_menu(hwnd: HWND) {
     }
     // SAFETY: the menu is ours; the string outlives the call.
     let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_OPEN, PCWSTR(open.as_ptr())) };
+    // SAFETY: the menu is ours; the string outlives the call.
+    let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_LAUNCHER, PCWSTR(launcher.as_ptr())) };
+    // SAFETY: the menu is ours; the string outlives the call.
+    let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_IMPORT, PCWSTR(import_almrun.as_ptr())) };
+    // SAFETY: the menu is ours; the string outlives the call.
+    let _ = unsafe {
+        AppendMenuW(
+            *menu,
+            MF_STRING,
+            MENU_MANAGE,
+            PCWSTR(manage_launcher.as_ptr()),
+        )
+    };
     let checked = if TAKEOVER.load(Ordering::Relaxed) {
         MF_CHECKED
     } else {
@@ -386,6 +421,9 @@ fn show_menu(hwnd: HWND) {
     let chosen = chosen.0 as usize;
     match chosen {
         MENU_OPEN => send(TrayCommand::Open),
+        MENU_LAUNCHER => send(TrayCommand::Launcher),
+        MENU_IMPORT => send(TrayCommand::ImportLauncher),
+        MENU_MANAGE => send(TrayCommand::ManageLauncher),
         MENU_TAKEOVER => send(TrayCommand::ToggleTakeover),
         MENU_QUIT => send(TrayCommand::Quit),
         MENU_UPDATE => send(TrayCommand::Update),
@@ -424,13 +462,28 @@ unsafe extern "system" fn window_proc(
         notice_gone();
         return LRESULT(0);
     }
+    if message == WM_TIMER && wparam.0 == RETRY_TIMER {
+        // Ignored: the timer belongs to this window and goes with it either way.
+        let stop = |hwnd: HWND| {
+            // SAFETY: our own window, on the thread that made it and set this timer.
+            let _ = unsafe { KillTimer(Some(hwnd), RETRY_TIMER) };
+        };
+        if add_icon(hwnd) {
+            RETRIES_LEFT.store(0, Ordering::Relaxed);
+            stop(hwnd);
+            log::info!("notification area icon added once the shell was up");
+        } else if RETRIES_LEFT.load(Ordering::Relaxed) <= 1 {
+            RETRIES_LEFT.store(0, Ordering::Relaxed);
+            stop(hwnd);
+            log::warn!("notification area icon: no notification area after a minute, giving up");
+        } else {
+            RETRIES_LEFT.fetch_sub(1, Ordering::Relaxed);
+        }
+        return LRESULT(0);
+    }
     if message != 0 && message == TASKBAR_CREATED.load(Ordering::Relaxed) {
         // Explorer restarted and the icon is gone: add it back.
         add_icon(hwnd);
-        if let Some(tx) = RESTARTS.lock().as_ref() {
-            // Ignored: a message is already waiting when the queue is full.
-            let _ = tx.try_send(());
-        }
         return LRESULT(0);
     }
     // SAFETY: other messages get default handling.
