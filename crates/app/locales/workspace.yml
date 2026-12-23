@@ -2785,6 +2785,22 @@ launcher.menu_run_single:
   it: Esegui subito l'unica corrispondenza
   pl: Uruchamiaj jedyne dopasowanie od razu
   uk: Запускати єдиний збіг одразу
+launcher.menu_activate:
+  en: Bring a running program forward
+  zh-TW: 已執行的程式切到它的視窗
+  zh-CN: 已运行的程序切到它的窗口
+  ja: 実行中のプログラムを前面に出す
+  de: Laufendes Programm nach vorn holen
+  es: Traer al frente el programa en ejecución
+  pt-BR: Trazer para a frente o programa em execução
+  ru: Выводить запущенную программу вперёд
+  fr: Mettre au premier plan le programme déjà lancé
+  ko: 실행 중인 프로그램을 앞으로 가져오기
+  th: นำโปรแกรมที่ทำงานอยู่ขึ้นมาด้านหน้า
+  vi: Đưa chương trình đang chạy lên trước
+  it: Porta in primo piano il programma in esecuzione
+  pl: Wysuwaj uruchomiony program na wierzch
+  uk: Виводити запущену програму наперед
 launcher.menu_results:
   en: "Results: %{count}"
   zh-TW: "結果筆數：%{count}"

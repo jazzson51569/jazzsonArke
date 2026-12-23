@@ -176,6 +176,22 @@ struct StoredFile {
     /// window then shows the text box alone until the first key.
     #[serde(default)]
     always_show: bool,
+    /// Whether a program that is running already is brought forward instead of started again
+    /// (L-18). On unless turned off, the way it worked before the switch existed.
+    #[serde(default = "default_true")]
+    activate_running: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// A launcher with nothing in it, as a first run starts: the program-forward switch on.
+fn empty() -> StoredFile {
+    StoredFile {
+        activate_running: true,
+        ..StoredFile::default()
+    }
 }
 
 fn default_results() -> usize {
@@ -229,17 +245,21 @@ fn parse(bytes: &[u8]) -> Option<StoredFile> {
             .get("always_show")
             .and_then(|show| serde_json::from_value(show.clone()).ok())
             .unwrap_or_default(),
+        activate_running: value
+            .get("activate_running")
+            .and_then(|forward| serde_json::from_value(forward.clone()).ok())
+            .unwrap_or(true),
     })
 }
 
 /// Reads the file; a missing one is an empty launcher (first run).
 fn load(path: &Path) -> StoredFile {
     match std::fs::read(path) {
-        Ok(bytes) => parse(&bytes).unwrap_or_default(),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => StoredFile::default(),
+        Ok(bytes) => parse(&bytes).unwrap_or_else(empty),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => empty(),
         Err(err) => {
             log::warn!("cannot read {}: {err}", path.display());
-            StoredFile::default()
+            empty()
         }
     }
 }
@@ -286,6 +306,8 @@ pub(crate) struct LauncherStore {
     run_single: bool,
     /// Whether the commands are listed before anything is typed (L-13).
     always_show: bool,
+    /// Whether a running program is brought forward instead of started again (L-18).
+    activate_running: bool,
     /// The id the next command gets; past every id in the file.
     next_id: u64,
     /// The file has been read (always true without one).
@@ -311,6 +333,7 @@ impl LauncherStore {
             results: MAX_RESULTS,
             run_single: false,
             always_show: false,
+            activate_running: true,
             next_id: 1,
             loaded: path.is_none(),
             path: path.clone(),
@@ -328,12 +351,12 @@ impl LauncherStore {
                 let _ = tx.send(load(&path));
             });
         if spawned.is_err() {
-            store.update(cx, |store, cx| store.finish_loading(StoredFile::default(), cx));
+            store.update(cx, |store, cx| store.finish_loading(empty(), cx));
             return store;
         }
         let weak = store.downgrade();
         cx.spawn(async move |cx| {
-            let file = rx.recv_async().await.unwrap_or_default();
+            let file = rx.recv_async().await.unwrap_or_else(|_| empty());
             let _ = weak.update(cx, |store, cx| store.finish_loading(file, cx));
         })
         .detach();
@@ -365,6 +388,7 @@ impl LauncherStore {
         self.results = file.results.clamp(1, MAX_RESULT_CAP);
         self.run_single = file.run_single;
         self.always_show = file.always_show;
+        self.activate_running = file.activate_running;
         self.next_id = self
             .commands
             .iter()
@@ -473,6 +497,21 @@ impl LauncherStore {
             return;
         }
         self.always_show = show;
+        self.schedule_save(cx);
+        cx.notify();
+    }
+
+    /// Whether a program that is running already comes forward instead of being started again
+    /// (L-18); off means every run starts another copy.
+    pub(crate) fn activate_running(&self) -> bool {
+        self.activate_running
+    }
+
+    pub(crate) fn set_activate_running(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.activate_running == forward {
+            return;
+        }
+        self.activate_running = forward;
         self.schedule_save(cx);
         cx.notify();
     }
@@ -784,6 +823,7 @@ impl LauncherStore {
             results: self.results,
             run_single: self.run_single,
             always_show: self.always_show,
+            activate_running: self.activate_running,
         };
         let writer = self.writer.get_or_insert_with(|| {
             let (tx, rx) = flume::unbounded::<StoredFile>();
@@ -983,7 +1023,8 @@ fn expand_vars(line: &str, home: &str) -> String {
 /// `elevated` (Shift, L-17) or the line says so. The line's markers (L-14) hold for it: hidden,
 /// administrator, arguments wanted, one instance, debug (the details shown first, L-26), console
 /// kept, 64-bit forced. A command whose program is running already is brought forward instead of
-/// started again (L-18); with `?` that holds however it was started, and one with no window is
+/// started again (L-18), unless the launcher's switch for that is off, which starts another copy;
+/// with `?` that holds however it was started, and one with no window is
 /// left running (L-26). Closes nothing: the window closes itself first, so the program comes up in
 /// front of it. A command that needs arguments and has none asks for them instead of running. The
 /// command's use is counted at once; a failure is said under the list, which the window opens
@@ -1050,6 +1091,8 @@ pub(crate) fn run(command: &LauncherCommand, args: &str, elevated: bool, cx: &mu
     let elevated = elevated || expanded.flags.elevated;
     let hidden = expanded.flags.hidden;
     store.update(cx, |store, cx| store.record_use(id, cx));
+    // Whether a program running already comes forward (L-18), or every run starts another copy.
+    let forward = store.read(cx).activate_running();
     let exe = (kind == CommandKind::Program && !expanded.flags.console)
         .then(|| {
             Path::new(&target)
@@ -1073,12 +1116,14 @@ pub(crate) fn run(command: &LauncherCommand, args: &str, elevated: bool, cx: &mu
                 log::info!("launcher: run {name:?}: {exe} runs already, not started again");
                 return;
             }
-        } else if !elevated
+        } else if forward
+            && !elevated
             && !hidden
             && delay == 0
             && crate::platform::sys::activate_running(exe)
         {
-            // A program that is running already comes forward rather than starting twice (L-18).
+            // A program that is running already comes forward rather than starting twice (L-18),
+            // unless the launcher's switch says every run starts another copy.
             log::info!("launcher: run {name:?}: brought the running {exe} forward");
             return;
         }
@@ -1255,6 +1300,7 @@ mod tests {
             results: MAX_RESULTS,
             run_single: false,
             always_show: false,
+            activate_running: true,
             next_id: 3,
             loaded: true,
             path: None,
@@ -1366,6 +1412,7 @@ mod tests {
             results: 15,
             run_single: true,
             always_show: true,
+            activate_running: false,
         };
         let json = serde_json::to_vec(&file).unwrap_or_default();
         let back = parse(&json).unwrap_or_default();
@@ -1374,6 +1421,7 @@ mod tests {
         assert_eq!(back.results, 15);
         assert!(back.run_single);
         assert!(back.always_show);
+        assert!(!back.activate_running);
         assert_eq!(
             back.favorites.get("np").map(String::as_str),
             Some("Notepad")
@@ -1384,6 +1432,7 @@ mod tests {
         let back = parse(mixed).unwrap_or_default();
         assert_eq!(back.commands.len(), 1);
         assert_eq!(back.commands[0].name, "Ok");
+        assert!(back.activate_running, "a file from before the switch");
         assert!(parse(b"not json").is_none());
     }
 

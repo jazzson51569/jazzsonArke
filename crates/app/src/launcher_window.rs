@@ -1032,7 +1032,7 @@ impl LauncherWindow {
     }
 
     /// The right-click menu (L-4): what the keyboard does, the kinds of command that can be added
-    /// (L-5, L-8), and the two settings of L-13.
+    /// (L-5, L-8), and the window's settings (L-13, L-18).
     fn menu_panel(
         &self,
         at: Point<Pixels>,
@@ -1095,6 +1095,7 @@ impl LauncherWindow {
         }
         let single = self.store.read(cx).run_single();
         let always = self.store.read(cx).always_show();
+        let forward = self.store.read(cx).activate_running();
         let results = self.store.read(cx).results();
         let divider = || {
             div()
@@ -1174,6 +1175,16 @@ impl LauncherWindow {
                 |this, _, cx| this.toggle_always_show(cx),
             ))
             .child(self.menu_row(
+                format!(
+                    "{} {}",
+                    if forward { "✓" } else { " " },
+                    t!("launcher.menu_activate")
+                )
+                .into(),
+                cx,
+                |this, _, cx| this.toggle_activate_running(cx),
+            ))
+            .child(self.menu_row(
                 t!("launcher.menu_results", count = results)
                     .to_string()
                     .into(),
@@ -1241,6 +1252,15 @@ impl LauncherWindow {
         let single = !self.store.read(cx).run_single();
         self.store
             .update(cx, |store, cx| store.set_run_single(single, cx));
+        cx.notify();
+    }
+
+    /// Turns "a running program comes forward" on or off (L-18). Off: every run starts another
+    /// copy, for programs that open one window per document or session.
+    fn toggle_activate_running(&mut self, cx: &mut Context<Self>) {
+        let forward = !self.store.read(cx).activate_running();
+        self.store
+            .update(cx, |store, cx| store.set_activate_running(forward, cx));
         cx.notify();
     }
 
