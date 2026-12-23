@@ -952,7 +952,7 @@ impl LauncherWindow {
     }
 
     /// The window's own keys, which the text box doesn't take: the arrows, the numbers with
-    /// Control or Alt, Insert, F2, Delete and Ctrl+D (L-17).
+    /// Control or Alt, Insert, F2, Delete, Ctrl+D, Ctrl+L, Ctrl+H, Ctrl+I and Alt+S (L-17).
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // While recording, every key is the hotkey being recorded, not the window's.
         if self.recording {
@@ -998,6 +998,9 @@ impl LauncherWindow {
             "h" if m.control => self.start_recording(window, cx),
             "i" if m.control => self.import_almrun(window, cx),
             "l" if m.control => self.start_edit(window, cx),
+            // Alt+S: the command manager, on the command highlighted there (L-4), for changing
+            // every part of it in one place.
+            "s" if m.alt => self.edit_in_manager(cx),
             _ => {
                 if !(m.control || m.alt) {
                     return;
