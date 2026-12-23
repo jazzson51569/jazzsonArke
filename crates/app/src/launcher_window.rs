@@ -1123,7 +1123,7 @@ impl LauncherWindow {
             .child(self.menu_row(
                 t!("launcher.menu_edit").to_string().into(),
                 cx,
-                |this, window, cx| this.start_edit(window, cx),
+                |this, _, cx| this.edit_in_manager(cx),
             ))
             .child(self.menu_row(
                 t!("launcher.menu_copy").to_string().into(),
@@ -1262,6 +1262,13 @@ impl LauncherWindow {
         self.store
             .update(cx, |store, cx| store.set_activate_running(forward, cx));
         cx.notify();
+    }
+
+    /// "编辑命令": opens the command manager with the command highlighted selected there, its
+    /// fields filled in, so every part of it can be changed in one place.
+    fn edit_in_manager(&mut self, cx: &mut Context<Self>) {
+        let id = self.highlighted_command(cx).map(|command| command.id);
+        crate::launcher_manager::open_selecting(id, cx);
     }
 
     /// Ticks or clears "always show" (L-13), from the footer's toggle or the menu: the listing

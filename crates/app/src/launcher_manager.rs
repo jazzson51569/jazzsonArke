@@ -29,8 +29,17 @@ const MIN_HEIGHT: f32 = 480.;
 /// Shows the manager, or brings the one open in front (`launcher_manager::OpenLauncherManager`,
 /// the tray's line).
 pub(crate) fn open(cx: &mut App) {
+    open_selecting(None, cx);
+}
+
+/// Shows the manager with `id`'s command selected, ready to be edited (the launcher's "Edit
+/// command"); `None` is [`open`]. A manager already open is given that command too.
+pub(crate) fn open_selecting(id: Option<u64>, cx: &mut App) {
     if let Some(window) = manager_window(cx) {
-        let _ = window.update(cx, |_, window, _| window.activate_window());
+        let _ = window.update(cx, |manager, window, cx| {
+            manager.select_command(id, cx);
+            window.activate_window();
+        });
         return;
     }
     crate::resident::leave();
@@ -65,7 +74,7 @@ pub(crate) fn open(cx: &mut App) {
             if let Some(hwnd) = crate::shell::window_ref(window) {
                 crate::platform::sys::label_app_window(hwnd);
             }
-            cx.new(|cx| LauncherManager::new(store, window, cx))
+            cx.new(|cx| LauncherManager::new(store, id, window, cx))
         },
     );
     if let Err(err) = opened {
@@ -172,6 +181,7 @@ pub(crate) struct LauncherManager {
 impl LauncherManager {
     fn new(
         store: gpui::Entity<LauncherStore>,
+        selected: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -216,7 +226,29 @@ impl LauncherManager {
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
+        this.select_command(selected, cx);
         this
+    }
+
+    /// Selects `id`'s command, in the list and in the fields below it (the launcher's "Edit
+    /// command"): a filter hiding it is cleared first, and the list scrolls to it.
+    fn select_command(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        let Some(id) = id else {
+            return;
+        };
+        if !self.rows.contains(&id) {
+            self.filter
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.refresh(cx);
+        }
+        let Some(slot) = self.rows.iter().position(|&row| row == id) else {
+            return;
+        };
+        self.selected = slot;
+        self.show(cx);
+        self.scroll
+            .scroll_to_item(slot, gpui::ScrollStrategy::Center);
+        cx.notify();
     }
 
     /// Sorts by `key`: once more and it runs the other way round.
