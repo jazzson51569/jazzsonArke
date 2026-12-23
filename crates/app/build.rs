@@ -6,7 +6,8 @@
 //!     the Cargo version
 //!   - `ARKE_CHANNEL`: `stable`, `rc`, `nightly`; defaults to `dev`
 //!   - `ARKE_COMMIT`: short commit hash; defaults to asking git
-//!   - `ARKE_RELEASES_REPO`: GitHub repo with releases (`owner/name`); empty disables update checks
+//!   - `ARKE_RELEASES_REPO`: GitHub repo with releases (`owner/name`); defaults to this fork's
+//!     repository
 //! - Icon and file version info (`arke.rc` template). The icon is generated from SVG by
 //!   `cargo run -p genicon`.
 
@@ -302,7 +303,8 @@ fn main() {
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);
-    let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    // This fork's releases, so a plain `cargo build` still checks for updates.
+    let repo = env_or("ARKE_RELEASES_REPO", || "jazzson51569/jazzsonArke".into());
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");

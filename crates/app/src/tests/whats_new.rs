@@ -944,7 +944,7 @@ fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
 
 /// A screen reader hears the update state (#322): the Updates card says it with its name, and
 /// the state line under it is a status that is read when it changes and that Tab reaches.
-/// (Test builds have no releases repo, so the line says there is nothing to check.)
+/// (This stable build's own version is the newest it can see, so the line says it is up to date.)
 #[gpui::test]
 fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -970,7 +970,7 @@ fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
     );
     let status = screen
         .with_role("Status")
-        .find(|n| n.label() == t!("update.no_source"))
+        .find(|n| n.label() == t!("update.up_to_date"))
         .expect("the state line is a status");
     assert!(
         status.actions().contains(&"Focus"),
