@@ -5,7 +5,7 @@ pub(crate) const VERSION: &str = env!("ARKE_VERSION");
 /// Version shown under the Arke mark at the window's top left, and in the window title. It is the
 /// number a person reads off the running window, so it is bumped by hand on every build
 /// (`0.9.1.001`, `0.9.1.002`, …).
-pub(crate) const DISPLAY_VERSION: &str = "0.9.1.033";
+pub(crate) const DISPLAY_VERSION: &str = "0.9.2.1";
 /// Short commit hash (empty when built outside git)
 pub(crate) const COMMIT: &str = env!("ARKE_COMMIT");
 /// GitHub repo with releases (`owner/name`); empty disables update checks
